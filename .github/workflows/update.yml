@@ -1,0 +1,71 @@
+name: Update And Deploy
+
+# Rebuilds data/records.json from ACIS (NOAA ThreadEx stations) and publishes the page to GitHub Pages.
+#   Settings > Pages > Source must be "GitHub Actions".
+# schedule: GitHub's own cron, which can run late.  workflow_dispatch lets an outside timer (for example cron-job.org calling the
+# workflow_dispatch API) start a run on the minute you want.
+on:
+  schedule:
+    - cron: "25 */3 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A new push replaces a build still running; a scheduled run is never cancelled by one.
+    concurrency:
+      group: ne-records-build
+      cancel-in-progress: ${{ github.event_name != 'schedule' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      # cache/ holds each station's table of daily records up to two years back, so a normal run downloads only the newest
+      # months.  A fresh cache (or --refresh) costs one full download of about 90 seconds.
+      - name: Restore station cache
+        uses: actions/cache@v4
+        with:
+          path: cache
+          key: thr-cache-${{ github.run_id }}
+          restore-keys: thr-cache-
+
+      - name: Build records.json
+        run: python build.py --out site/data --cache cache
+
+      - name: Assemble site
+        run: |
+          cp index.html style.css app.js leaflet.js leaflet.css LEAFLET-LICENSE basemap.js basemap.json site/
+          python stamp.py site
+          touch site/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # Deploys queue instead of cancelling each other.
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
