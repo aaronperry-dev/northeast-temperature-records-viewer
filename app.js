@@ -2,9 +2,9 @@
  * data/records.json (built by build.py) lists, for each ThreadEx and ASOS/AWOS station, the daily temperature records broken or tied in the last weeks.  This page draws them on the same vector
  * basemap as the other map pages (basemap.js), totals them by kind and by day, and lists them.
  *
- * Marker design: shape and color give the kind of record (triangle up red = record high, triangle down blue = record low, diamond orange = record warm low, square purple = record cold
- * high), so the kind never rests on color alone.  Size gives how far the old record was beaten (one degree-class per step); a hollow marker is a tie.  One marker per station: its
- * largest record in the period, with a number when there are more.  When both networks are displayed, official ThreadEx stations show a subtle center dot.
+ * Marker design: shape and color give the kind of record (triangle up red = record high, triangle down blue = record low, circle orange = record warm low, square purple = record cold
+ * high), so the kind never rests on color alone.  Size gives how far the old record was beaten (one degree-class per step); a white-filled (dark-filled on dark maps) outlined marker is a tie.  One marker per station: its
+ * largest record in the period, with a number when there are more.  When both networks are displayed, official ThreadEx stations show a thin outer ring.
  * Place names step aside for the markers (BM.reserve).
  */
 (function () {
@@ -20,7 +20,7 @@
   // ------------------------------------------------------------------------------------------------ the four kinds of record
   const TYPES = {
     hx: { label: 'Record High', short: 'High', shape: 'up', dir: 1 },
-    hn: { label: 'Record Warm Low', short: 'Warm Low', shape: 'diamond', dir: 1 },
+    hn: { label: 'Record Warm Low', short: 'Warm Low', shape: 'circle', dir: 1 },
     ln: { label: 'Record Low', short: 'Low', shape: 'down', dir: -1 },
     lx: { label: 'Record Cold High', short: 'Cold High', shape: 'square', dir: -1 },
   };
@@ -30,7 +30,7 @@
     light: { hx: '#d7301f', ln: '#2166ac', hn: '#d95f0e', lx: '#7b3294' },
     dark: { hx: '#fb6a4a', ln: '#6baed6', hn: '#fd8d3c', lx: '#b39ddb' },
   };
-  const SIZES = [{ lab: 'Tied', r: 5.5 }, { lab: '1–2°', r: 6.5 }, { lab: '3–5°', r: 8.5 }, { lab: '6–9°', r: 10.5 }, { lab: '10°+', r: 13 }];
+  const SIZES = [{ lab: 'Tied', r: 6.2 }, { lab: '1–2°', r: 7.0 }, { lab: '3–5°', r: 8.5 }, { lab: '6–9°', r: 10.5 }, { lab: '10°+', r: 13 }];
   const radius = (e) => (e.tie ? SIZES[0].r : e.m < 3 ? SIZES[1].r : e.m < 6 ? SIZES[2].r : e.m < 10 ? SIZES[3].r : SIZES[4].r);
 
   const S = { theme: 'light', base: 'light', period: '7', day: null, type: 'hl', source: 'all', sort: 'm', states: true, counties: true, labels: true, shore: true, grat: false, scale: true, legend: true, lgMin: false, values: true, ties: true, sel: -1, panel: true };
@@ -71,13 +71,13 @@
   function shapePath(shape, x, y, r) {
     if (shape === 'up') return `M${x} ${y - r * 1.1}L${x + r * 1.0} ${y + r * 0.8}L${x - r * 1.0} ${y + r * 0.8}Z`;
     if (shape === 'down') return `M${x} ${y + r * 1.1}L${x + r * 1.0} ${y - r * 0.8}L${x - r * 1.0} ${y - r * 0.8}Z`;
-    if (shape === 'diamond') return `M${x} ${y - r * 1.15}L${x + r * 1.05} ${y}L${x} ${y + r * 1.15}L${x - r * 1.05} ${y}Z`;
+    if (shape === 'circle') { const rc = r * 0.9; return `M${x - rc} ${y}A${rc} ${rc} 0 1 0 ${x + rc} ${y}A${rc} ${rc} 0 1 0 ${x - rc} ${y}Z`; }
     return `M${x - r * 0.85} ${y - r * 0.85}H${x + r * 0.85}V${y + r * 0.85}H${x - r * 0.85}Z`;
   }
   function icon(t, size, color, hollow) {
     const s = sv('svg', { width: size, height: size, viewBox: `0 0 ${size} ${size}`, class: 'ico', 'aria-hidden': 'true' });
     const r = size * 0.38;
-    s.appendChild(sv('path', { d: shapePath(TYPES[t].shape, size / 2, size / 2, r), fill: hollow ? 'none' : (color || `var(--${t})`), stroke: color || `var(--${t})`, 'stroke-width': hollow ? 1.6 : 0.8, 'stroke-linejoin': 'round' }));
+    s.appendChild(sv('path', { d: shapePath(TYPES[t].shape, size / 2, size / 2, r), fill: hollow ? 'var(--surface)' : (color || `var(--${t})`), stroke: color || `var(--${t})`, 'stroke-width': hollow ? 1.6 : 0.8, 'stroke-opacity': hollow ? 0.85 : 1, 'stroke-linejoin': 'round' }));
     return s;
   }
 
@@ -320,21 +320,19 @@
   }
   // draws the markers onto any canvas context (the screen, or the PNG export)
   function paintMarkers(ctx, w, h, withSel) {
-    const dark = S.base === 'dark', outline = dark ? '#0b0f14' : '#ffffff', halo = dark ? 'rgba(8,12,16,0.9)' : 'rgba(255,255,255,0.9)', ink = dark ? '#e6eaee' : '#232d35';
+    const dark = S.base === 'dark', outline = dark ? '#0b0f14' : '#ffffff', tieFill = dark ? '#1a212b' : '#ffffff', thrRing = dark ? '#e8edf4' : '#1c2840', halo = dark ? 'rgba(8,12,16,0.9)' : 'rgba(255,255,255,0.9)', ink = dark ? '#e6eaee' : '#232d35';
+    const bothSrc = hasBothSources() && S.source === 'all';
     for (const it of items) {
       if (it.x < -30 || it.y < -30 || it.x > w + 30 || it.y > h + 30) continue;
-      const e = it.top, col = mcol(e.t), r = it.r;
+      const e = it.top, col = mcol(e.t), r = it.r, isThr = bothSrc && stationSrc(it.s) === 'thr';
       const path = new Path2D(shapePath(TYPES[e.t].shape, it.x, it.y, r));
       ctx.lineJoin = 'round';
-      ctx.lineWidth = e.tie ? 4.2 : 3.2; ctx.strokeStyle = outline; ctx.stroke(path);
-      if (e.tie) { ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.stroke(path); }
-      else { ctx.fillStyle = col; ctx.fill(path); }
-      if (hasBothSources() && S.source === 'all' && stationSrc(it.s) === 'thr') {
-        const sh = TYPES[e.t].shape;
-        const cy = sh === 'up' ? it.y + r * 0.18 : sh === 'down' ? it.y - r * 0.18 : it.y;
-        ctx.beginPath(); ctx.arc(it.x, cy, 1.8, 0, 6.2832);
-        ctx.fillStyle = e.tie ? col : outline; ctx.fill();
-      }
+      if (isThr) { ctx.lineWidth = e.tie ? 5.6 : 5.2; ctx.strokeStyle = thrRing; ctx.stroke(path); }
+      ctx.lineWidth = e.tie ? 3.6 : 3.2; ctx.strokeStyle = outline; ctx.stroke(path);
+      if (e.tie) {
+        ctx.fillStyle = tieFill; ctx.fill(path);
+        ctx.save(); ctx.globalAlpha = 0.85; ctx.lineWidth = 1.6; ctx.strokeStyle = col; ctx.stroke(path); ctx.restore();
+      } else { ctx.fillStyle = col; ctx.fill(path); }
       if (it.evs.length > 1) {
         const bx = it.x + r * 0.95, by = it.y - r * 0.95;
         ctx.beginPath(); ctx.arc(bx, by, 7, 0, 6.2832); ctx.fillStyle = dark ? '#e6eaee' : '#1c2840'; ctx.fill(); ctx.lineWidth = 1.4; ctx.strokeStyle = outline; ctx.stroke();
@@ -344,7 +342,7 @@
     if (S.values) {
       // Each temperature goes beside its marker: right, then left, above, below, taking the first spot that is clear of every map name, the other markers and the other numbers.
       // A number with no clear spot is left off (the hover card still has it).
-      const boxes = items.map((it) => [it.x - it.r - 2, it.y - it.r - 2, it.x + it.r + 2, it.y + it.r + 2]);
+      const boxes = items.map((it) => { const pad = bothSrc && stationSrc(it.s) === 'thr' ? 3.5 : 2; return [it.x - it.r - pad, it.y - it.r - pad, it.x + it.r + pad, it.y + it.r + pad]; });
       for (const r of townBoxes) { const a = map.layerPointToContainerPoint(L.point(r[0], r[1])), c = map.layerPointToContainerPoint(L.point(r[2], r[3])); boxes.push([a.x, a.y, c.x, c.y]); }
       const clash = (b) => boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
       ctx.font = `700 11.5px ${FONT}`; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
@@ -428,15 +426,15 @@
     for (const t of ORDER.filter((t) => ts.includes(t))) { const s = el('span'); s.appendChild(icon(t, 16, mcol(t))); s.appendChild(document.createTextNode(TYPES[t].label)); lk.appendChild(s); }
     lg.appendChild(lk);
     lg.appendChild(el('div', 'sztitle', 'Size: how far the old record was beaten (°F)'));
-    const sz = el('div', 'sz');
+    const sz = el('div', 'sz'), szShape = ts.length === 1 ? TYPES[ts[0]].shape : 'up';
     SIZES.forEach((z, i) => {
       const d = el('div'), px = Math.round(z.r * 2.6), s = sv('svg', { width: px, height: px, viewBox: `0 0 ${px} ${px}`, class: 'ico', 'aria-hidden': 'true' });
-      s.appendChild(sv('path', { d: shapePath('up', px / 2, px / 2, z.r), fill: i === 0 ? 'none' : 'var(--muted)', stroke: 'var(--muted)', 'stroke-width': i === 0 ? 1.6 : 0.8, 'stroke-linejoin': 'round' }));
+      s.appendChild(sv('path', { d: shapePath(szShape, px / 2, px / 2, z.r), fill: i === 0 ? 'var(--surface)' : 'var(--muted)', stroke: 'var(--muted)', 'stroke-width': i === 0 ? 1.6 : 0.8, 'stroke-opacity': i === 0 ? 0.85 : 1, 'stroke-linejoin': 'round' }));
       d.appendChild(s); d.appendChild(document.createTextNode(z.lab)); sz.appendChild(d);
     });
     lg.appendChild(sz);
     if (S.values) lg.appendChild(el('div', 'sztitle', 'Numbers: the temperature that set the record'));
-    if (hasBothSources() && S.source === 'all') lg.appendChild(el('div', 'sztitle', 'Center dot: official ThreadEx long-record site'));
+    if (hasBothSources() && S.source === 'all') lg.appendChild(el('div', 'sztitle', 'Outer ring: official ThreadEx long-record site'));
   }
 
   // ------------------------------------------------------------------------------------------------ PNG export: title band, the map as it is on screen, legend, credit band
@@ -487,15 +485,16 @@
     }
     c.fillStyle = muted; c.font = `500 11px ${FONT}`; c.fillText('Size: how far the old record was beaten (°F)', x + pad, yy + 4);
     let xx = x + pad + 8; const base = yy + 34;
+    const szShape = ts.length === 1 ? TYPES[ts[0]].shape : 'up', tieFill = dark ? '#1a212b' : '#ffffff';
     SIZES.forEach((z, i) => {
-      const r = z.r * 0.8, p = new Path2D(shapePath('up', xx, base - r - 4, r));
-      if (i === 0) { c.lineWidth = 1.6; c.strokeStyle = muted; c.stroke(p); } else { c.fillStyle = muted; c.fill(p); }
+      const r = z.r * 0.8, p = new Path2D(shapePath(szShape, xx, base - r - 4, r));
+      if (i === 0) { c.lineJoin = 'round'; c.fillStyle = tieFill; c.fill(p); c.save(); c.globalAlpha = 0.85; c.lineWidth = 1.6; c.strokeStyle = muted; c.stroke(p); c.restore(); } else { c.fillStyle = muted; c.fill(p); }
       c.fillStyle = muted; c.font = `500 10.5px ${FONT}`; c.textAlign = 'center'; c.fillText(z.lab, xx, base + 6); xx += 42;
     });
     c.textAlign = 'left';
     let ly = base + 26;
     if (S.values) { c.fillStyle = muted; c.font = `500 11px ${FONT}`; c.fillText('Numbers: the temperature that set the record', x + pad, ly); ly += 18; }
-    if (bothSrc) { c.fillStyle = muted; c.font = `500 11px ${FONT}`; c.fillText('Center dot: official ThreadEx long-record site', x + pad, ly); }
+    if (bothSrc) { c.fillStyle = muted; c.font = `500 11px ${FONT}`; c.fillText('Outer ring: official ThreadEx long-record site', x + pad, ly); }
   }
 
   // ------------------------------------------------------------------------------------------------ rendering and controls
