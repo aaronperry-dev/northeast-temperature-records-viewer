@@ -1,6 +1,6 @@
 name: Update And Deploy
 
-# Rebuilds data/records.json from ACIS (NOAA ThreadEx stations) and publishes the page to GitHub Pages.
+# Rebuilds data/records.json from ACIS (NOAA ThreadEx + ASOS/AWOS stations) and publishes the page to GitHub Pages.
 #   Settings > Pages > Source must be "GitHub Actions".
 # schedule: GitHub's own cron, which can run late.  workflow_dispatch lets an outside timer (for example cron-job.org calling the
 # workflow_dispatch API) start a run on the minute you want.
@@ -35,13 +35,15 @@ jobs:
       - run: pip install -r requirements.txt
 
       # cache/ holds each station's table of daily records up to two years back, so a normal run downloads only the newest
-      # months.  A fresh cache (or --refresh) costs one full download of about 90 seconds.
+      # months.  Keep thr-cache- as a fallback restore key so existing ThreadEx caches are reused.
       - name: Restore station cache
         uses: actions/cache@v4
         with:
           path: cache
-          key: thr-cache-${{ github.run_id }}
-          restore-keys: thr-cache-
+          key: rec-cache-${{ github.run_id }}
+          restore-keys: |
+            rec-cache-
+            thr-cache-
 
       - name: Build records.json
         run: python build.py --out site/data --cache cache
