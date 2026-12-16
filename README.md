@@ -18,7 +18,8 @@ Data come from the **ThreadEx** long-record stations in NOAA's ACIS (Applied Cli
 - Period (1 to 45 days or a single day), the kind of record, and ties on or off are all in the toolbar. The four tiles on the right also work as filters.
 - The bar chart counts records per day. Click a bar to see that day, or tab to a bar and press Enter.
 - Hover a marker (or tap it on a phone) for the dates, values and the old record with its year(s).
-- Layers: light or dark basemap, borders, counties, place names, coastlines, grid, scale bar, legend, temperatures next to markers.
+- Layers: light or dark basemap, borders, counties, place names, coastlines, grid, scale bar, legend, tied records, and the temperature printed beside each marker. Counties and temperatures are on when the page loads.
+- The list has four columns: **New** (the temperature that set the record), **Previously set** (the old record and the year or years, for example `48° in 2019`), **Margin** (degrees beaten, or **Tied**).
 - PNG exports the map as shown, with a title band and the credit line.
 - The address keeps the view, so a link shares the same period, kind and zoom.
 

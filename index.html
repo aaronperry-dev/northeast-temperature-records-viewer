@@ -80,13 +80,13 @@
         <label class="frow"><span>Basemap</span><select id="selBase" aria-label="Basemap"><option value="light">Light (vector)</option><option value="dark">Dark (vector)</option></select></label>
         <div class="chkgrid">
           <label><input type="checkbox" id="chkStates" checked> Borders</label>
-          <label><input type="checkbox" id="chkCounties"> Counties</label>
+          <label><input type="checkbox" id="chkCounties" checked> Counties</label>
           <label><input type="checkbox" id="chkLabels" checked> Place names</label>
           <label><input type="checkbox" id="chkShore" checked> Coastlines</label>
           <label><input type="checkbox" id="chkGrat"> Lat/lon grid</label>
           <label><input type="checkbox" id="chkScale" checked> Scale bar</label>
           <label><input type="checkbox" id="chkLegend" checked> Legend</label>
-          <label><input type="checkbox" id="chkValues"> Temperatures</label>
+          <label><input type="checkbox" id="chkValues" checked> Temperatures</label>
           <label><input type="checkbox" id="chkTies" checked> Tied records</label>
         </div>
       </div>
@@ -109,6 +109,8 @@
           <label class="sortlab">Sort <select id="selSort" aria-label="Sort the list">
             <option value="m">Largest Margin</option><option value="d">Newest</option><option value="n">Station</option></select></label>
         </div>
+        <div class="tnote">Margin is how many degrees the new value beat the previous record. Tied means it equaled it.</div>
+        <div class="thead" aria-hidden="true"><span></span><span>Station</span><span>New</span><span>Previously set</span><span>Margin</span></div>
         <div id="tbl" class="tbl" role="list"></div>
       </section>
     </aside>
@@ -122,6 +124,7 @@
         <li><b>Period</b> sets how many days back the map, the totals and the list cover; <b>Single Day</b> picks one. Click a bar in <b>Records Per Day</b> to jump to that day.</li>
         <li><b>Records</b> chooses which kinds to show. Click a total at the top of the panel to show only that kind; click it again to go back.</li>
         <li>Each marker is one station. Its shape and color give the kind of record, its size how far the old record was beaten, and a hollow marker means the record was only tied. When a station has more than one record in the period, the largest is drawn and a number shows how many.</li>
+        <li>The number beside a marker is the temperature that set the record. In the list, <b>New</b> is that temperature, <b>Previously set</b> is the old record and the year or years it was set, and <b>Margin</b> is how many degrees the new value beat it (<b>Tied</b> if it only equaled it).</li>
         <li><b>Hover</b> over a marker to list every record there; on a phone, tap it. Click a marker or a row in the list to find the other.</li>
         <li><b>Layers</b> turns basemap layers, the legend, the temperature labels and tied records on or off. <b>PNG</b> saves the map with its title, legend and credit line.</li>
       </ul>

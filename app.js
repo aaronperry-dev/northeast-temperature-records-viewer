@@ -32,9 +32,12 @@
   const SIZES = [{ lab: 'Tied', r: 5.5 }, { lab: '1–2°', r: 6.5 }, { lab: '3–5°', r: 8.5 }, { lab: '6–9°', r: 10.5 }, { lab: '10°+', r: 13 }];
   const radius = (e) => (e.tie ? SIZES[0].r : e.m < 3 ? SIZES[1].r : e.m < 6 ? SIZES[2].r : e.m < 10 ? SIZES[3].r : SIZES[4].r);
 
-  const S = { theme: 'light', base: 'light', period: '7', day: null, type: 'hl', sort: 'm', states: true, counties: false, labels: true, shore: true, grat: false, scale: true, legend: true, lgMin: false, values: false, ties: true, sel: -1, panel: true };
-  let D = null, map = null, items = [], scaleCtl = null, tipTimer = 0;
+  const S = { theme: 'light', base: 'light', period: '7', day: null, type: 'hl', sort: 'm', states: true, counties: true, labels: true, shore: true, grat: false, scale: true, legend: true, lgMin: false, values: true, ties: true, sel: -1, panel: true };
+  let D = null, map = null, items = [], scaleCtl = null, tipTimer = 0, townBoxes = [];
   const mcol = (t) => COLORS[S.base][t];
+  const yearList = (y) => (y.length > 1 ? y.slice(0, -1).join(', ') + ' and ' + y[y.length - 1] : String(y[0]));
+  const prevText = (e) => `${e.p}\u00b0 in ${yearList(e.y)}`;      // "48° in 2019", "48° in 1975 and 2015"
+  const marginText = (e) => (e.tie ? 'Tied' : '+' + e.m + '\u00b0');
 
   // ------------------------------------------------------------------------------------------------ dates
   const fmtDay = (d, wd) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', weekday: wd ? 'short' : undefined, timeZone: 'UTC' });
@@ -219,9 +222,10 @@
       const st = D.stations[e.s], row = el('div', 'trow' + (e.s === S.sel ? ' sel' : ''));
       row.setAttribute('role', 'listitem'); row.tabIndex = 0; row.dataset.s = e.s;
       row.appendChild(icon(e.t, 16, null, e.tie));
-      const who = el('div', 'who'); who.appendChild(el('b', null, `${st.n}, ${st.st}`)); who.appendChild(el('small', null, `${fmtDay(e.d)} · ${TYPES[e.t].label}`)); row.appendChild(who);
-      const val = el('div', 'val'); val.appendChild(el('b', null, e.v + '°')); val.appendChild(el('small', null, `${e.tie ? 'ties' : 'was'} ${e.p}° (${e.y.join(', ')})`)); row.appendChild(val);
-      row.appendChild(el('div', 'mar' + (e.tie ? ' tie' : ''), e.tie ? 'Tied' : '+' + e.m + '°'));
+      const who = el('div', 'who'); who.appendChild(el('b', null, `${st.n}, ${st.st}`)); who.appendChild(el('small', null, `${fmtDay(e.d)} \u00b7 ${TYPES[e.t].label}`)); row.appendChild(who);
+      row.appendChild(el('div', 'val', e.v + '\u00b0'));
+      row.appendChild(el('div', 'prev', prevText(e)));
+      row.appendChild(el('div', 'mar' + (e.tie ? ' tie' : ''), marginText(e)));
       const go = () => setSel(e.s, { pan: true });
       row.addEventListener('click', go);
       row.addEventListener('keydown', (k) => { if (k.key === 'Enter') go(); });
@@ -256,6 +260,11 @@
     items.sort((a, b) => a.top.m - b.top.m);
     $('#empty').hidden = items.length > 0;
   }
+  // Where the basemap put its names (place and state names, city dots), kept in map-layer coordinates so they follow the map while it is panned.
+  function snapLabels() {
+    const toL = (x, y) => map.containerPointToLayerPoint(L.point(x, y));
+    townBoxes = (BM.labelBoxes || []).map((r) => { const a = toL(r[0], r[1]), c = toL(r[2], r[3]); return [a.x, a.y, c.x, c.y]; });
+  }
   function project() {
     if (!map) return;
     for (const it of items) { const p = map.latLngToContainerPoint([it.lat, it.lon]); it.x = p.x; it.y = p.y; }
@@ -288,14 +297,24 @@
       }
     }
     if (S.values) {
-      const boxes = [];
-      ctx.font = `700 11.5px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
-      for (const it of items.slice().reverse()) {
+      // Each temperature goes beside its marker: right, then left, above, below, taking the first spot that is clear of every map name, the other markers and the other numbers.
+      // A number with no clear spot is left off (the hover card still has it).
+      const boxes = items.map((it) => [it.x - it.r - 2, it.y - it.r - 2, it.x + it.r + 2, it.y + it.r + 2]);
+      for (const r of townBoxes) { const a = map.layerPointToContainerPoint(L.point(r[0], r[1])), c = map.layerPointToContainerPoint(L.point(r[2], r[3])); boxes.push([a.x, a.y, c.x, c.y]); }
+      const clash = (b) => boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
+      ctx.font = `700 11.5px ${FONT}`; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+      for (const it of items.slice().reverse()) {                    // biggest margins first, so they get the best spots
         if (it.x < 0 || it.y < 0 || it.x > w || it.y > h) continue;
-        const t = it.top.v + '°', tw = ctx.measureText(t).width, bx = it.x + it.r + 4, box = [bx - 2, it.y - 8, bx + tw + 2, it.y + 8];
-        if (boxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])) continue;
-        boxes.push(box);
-        ctx.lineWidth = 3; ctx.strokeStyle = halo; ctx.strokeText(t, bx, it.y); ctx.fillStyle = ink; ctx.fillText(t, bx, it.y);
+        const t = it.top.v + '\u00b0', tw = ctx.measureText(t).width, g = it.r + 4;
+        const spot = [
+          { x: it.x + g, y: it.y, a: 'left', b: [it.x + g - 2, it.y - 8, it.x + g + tw + 2, it.y + 8] },
+          { x: it.x - g, y: it.y, a: 'right', b: [it.x - g - tw - 2, it.y - 8, it.x - g + 2, it.y + 8] },
+          { x: it.x, y: it.y - it.r - 9, a: 'center', b: [it.x - tw / 2 - 2, it.y - it.r - 17, it.x + tw / 2 + 2, it.y - it.r - 1] },
+          { x: it.x, y: it.y + it.r + 10, a: 'center', b: [it.x - tw / 2 - 2, it.y + it.r + 2, it.x + tw / 2 + 2, it.y + it.r + 18] },
+        ].find((sp) => !clash(sp.b));
+        if (!spot) continue;
+        boxes.push(spot.b);
+        ctx.textAlign = spot.a; ctx.lineWidth = 3; ctx.strokeStyle = halo; ctx.strokeText(t, spot.x, spot.y); ctx.fillStyle = ink; ctx.fillText(t, spot.x, spot.y);
       }
     }
     if (withSel && S.sel >= 0) {
@@ -307,7 +326,7 @@
   function reserve() {
     if (!map || !items.length) return [];
     project();
-    return items.map((it) => [it.x - it.r - 4, it.y - it.r - 4, it.x + it.r + 4 + (S.values ? 30 : 0), it.y + it.r + 4]);
+    return items.map((it) => [it.x - it.r - 1, it.y - it.r - 1, it.x + it.r + 1, it.y + it.r + 1]);
   }
 
   // ------------------------------------------------------------------------------------------------ hover and tap
@@ -320,16 +339,16 @@
     const tip = $('#tip'), st = D.stations[it.s];
     tip.textContent = '';
     const tt = el('div', 'tt', `${st.n}, ${st.st}`);
-    if (st.por) tt.appendChild(el('small', null, `  records since ${st.por}`));
+    if (st.por) tt.appendChild(el('small', null, `  data since ${st.por}`));
     tip.appendChild(tt);
     const evs = it.evs.slice().sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : b.m - a.m));
     for (const e of evs.slice(0, 6)) {
       const r = el('div', 'tr'), l = el('span');
       const k = el('i', 'tk'); k.style.background = mcol(e.t); l.appendChild(k);
-      l.appendChild(document.createTextNode(`${fmtDay(e.d)} ${TYPES[e.t].short} ${e.v}°`));
-      r.appendChild(l);
-      r.appendChild(el('small', null, `${e.tie ? 'tied' : 'was'} ${e.p}° (${e.y.join(', ')})` + (e.tie ? '' : `  +${e.m}°`)));
+      l.appendChild(document.createTextNode(`${fmtDay(e.d)} ${TYPES[e.t].short} ${e.v}\u00b0`));
+      r.appendChild(l); r.appendChild(el('b', null, marginText(e)));
       tip.appendChild(r);
+      tip.appendChild(el('div', 'tsub', (e.tie ? 'Ties the record: ' : 'Previously set: ') + prevText(e)));
     }
     if (evs.length > 6) tip.appendChild(el('div', 'tp', `${evs.length - 6} more in the list`));
     tip.style.display = 'block';
@@ -403,7 +422,7 @@
     }, 'image/png');
   }
   function drawLegendOn(c, x, yb, dark) {
-    const ts = ORDER.filter((t) => typeSet().includes(t)), pad = 10, rowH = 20, w = 232, h = pad * 2 + 20 + ts.length * rowH + 20 + 46;
+    const ts = ORDER.filter((t) => typeSet().includes(t)), pad = 10, rowH = 20, w = 272, h = pad * 2 + 20 + ts.length * rowH + 20 + 46 + (S.values ? 18 : 0);
     const y = yb - h;
     c.fillStyle = dark ? 'rgba(26,33,43,0.95)' : 'rgba(255,255,255,0.95)'; c.strokeStyle = dark ? '#2f3947' : '#d3d9e2'; c.lineWidth = 1;
     c.beginPath(); c.roundRect(x, y, w, h, 10); c.fill(); c.stroke();
@@ -422,6 +441,7 @@
       c.fillStyle = muted; c.font = `500 10.5px ${FONT}`; c.textAlign = 'center'; c.fillText(z.lab, xx, base + 6); xx += 42;
     });
     c.textAlign = 'left';
+    if (S.values) { c.fillStyle = muted; c.font = `500 11px ${FONT}`; c.fillText('Numbers: the temperature that set the record', x + pad, base + 26); }
   }
 
   // ------------------------------------------------------------------------------------------------ rendering and controls
@@ -499,6 +519,7 @@
     map.attributionControl.addAttribution(VECTOR_ATTR);
     BM.init(map);
     BM.reserve = reserve;
+    BM.onDraw = () => { snapLabels(); drawMarkers(); };
     if (h.view) map.setView([h.view[0], h.view[1]], h.view[2]); else map.fitBounds([[38.3, -80.9], [47.6, -66.6]]);          // Erie to Downeast Maine, Cape May to the border
     map.setMaxBounds([[36.0, -83.0], [50.5, -60.0]]);
     setScale(S.scale);

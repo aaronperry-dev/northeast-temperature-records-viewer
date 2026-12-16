@@ -63,7 +63,7 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; m
 #mk { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 450; pointer-events: none; }
 .emptychip { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 900; padding: 5px 14px; border-radius: 14px; background: var(--legend-bg); border: 1px solid var(--border); box-shadow: 0 2px 8px var(--shadow); font-size: 13px; pointer-events: none; }
 
-#side { width: 392px; flex: none; overflow-y: auto; overscroll-behavior: contain; padding: 10px; display: flex; flex-direction: column; gap: 10px; background: var(--bg); border-left: 1px solid var(--border); }
+#side { width: 420px; flex: none; overflow-y: auto; overscroll-behavior: contain; padding: 10px; display: flex; flex-direction: column; gap: 10px; background: var(--bg); border-left: 1px solid var(--border); }
 #side[hidden] { display: none; }
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px 11px; }
 .chead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
@@ -100,15 +100,18 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; m
 /* list */
 .tablecard { flex: 1 0 auto; }
 .tbl { display: flex; flex-direction: column; }
-.trow { display: grid; grid-template-columns: 18px 1fr auto 40px; align-items: center; gap: 8px; padding: 6px 4px; border-top: 1px solid var(--border); cursor: pointer; border-radius: 6px; }
+.trow, .thead { display: grid; grid-template-columns: 16px minmax(0, 1fr) 38px 98px 46px; align-items: center; gap: 6px; padding: 6px 4px; border-top: 1px solid var(--border); cursor: pointer; border-radius: 6px; }
 .trow:first-child { border-top: 0; }
 .trow:hover { background: var(--ctl-hot); }
 .trow.sel { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .trow .who b { display: block; font-size: 13px; font-weight: 600; line-height: 1.25; }
 .trow small { color: var(--muted); font-size: 11.5px; }
-.trow .val { text-align: right; line-height: 1.25; }
-.trow .val b { font-size: 14px; }
-.trow .val small { display: block; white-space: nowrap; }
+.trow .val { text-align: right; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.trow .prev { line-height: 1.25; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.trow .prev small { font-size: 11.5px; }
+.tnote { color: var(--muted); font-size: 11.5px; line-height: 1.35; margin: 2px 2px 6px; }
+.thead { border-top: 0; cursor: default; border-radius: 0; padding: 0 4px 4px; color: var(--muted); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; border-bottom: 1px solid var(--border); }
+.thead span:nth-child(3), .thead span:nth-child(5) { text-align: right; }
 .trow .mar { text-align: right; font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
 .trow .mar.tie { color: var(--muted); font-weight: 600; font-size: 11.5px; }
 .tnone { color: var(--muted); font-size: 13px; padding: 8px 2px 4px; }
@@ -118,9 +121,10 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; m
   background: var(--tip-bg); color: var(--tip-text); box-shadow: 0 4px 16px var(--shadow); font-size: 12.5px; line-height: 1.35; }
 #tip .tt { font-size: 13px; font-weight: 700; margin-bottom: 3px; }
 #tip .tt small { font-weight: 500; opacity: .75; }
-#tip .tr { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; margin-top: 2px; }
+#tip .tr { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; margin-top: 5px; }
 #tip .tr span:first-child { font-weight: 700; white-space: nowrap; }
-#tip .tr small { opacity: .8; white-space: nowrap; }
+#tip .tr b { font-variant-numeric: tabular-nums; }
+#tip .tsub { opacity: .8; font-size: 11.5px; padding-left: 20px; }
 #tip .tp { margin-top: 5px; padding-top: 4px; border-top: 1px solid rgba(128, 128, 128, .4); font-size: 11px; opacity: .8; }
 #tip .tk { display: inline-block; width: 14px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 
