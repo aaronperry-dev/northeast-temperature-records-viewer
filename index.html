@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Northeast Temperature Records Dashboard</title>
+<meta name="description" content="Daily temperature records broken or tied at long-record stations across the Northeast US over the last weeks: record highs, record lows, record warm lows and record cold highs, from NOAA ThreadEx data served by ACIS.">
+<meta name="theme-color" content="#1f2a3d">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="leaflet.css?v=__V:leaflet.css__">
+<link rel="stylesheet" href="style.css?v=__V:style.css__">
+<script>window.BUILD = "__V:basemap.json__";</script>          <!-- the basemap's content hash; stamp.py fills these in at deploy -->
+</head>
+<body>
+<div id="app">
+
+  <header id="topbar">
+    <span class="app-title">Northeast Temperature Records Dashboard</span>
+    <span id="subtitle">Daily records broken or tied</span>
+    <span id="runinfo">Loading&hellip;</span>
+    <button id="btnTheme" type="button" class="quiet" title="Switch between light and dark">Dark</button>
+    <button id="btnHelp" type="button" class="quiet" title="What the map shows, sources and notes">Help</button>
+  </header>
+
+  <div id="toolbar" role="toolbar" aria-label="Map controls">
+    <label class="ctl"><span class="lab">Period</span>
+      <select id="selPeriod" aria-label="Period shown">
+        <option value="1">Latest Day</option>
+        <option value="3">Last 3 Days</option>
+        <option value="7" selected>Last 7 Days</option>
+        <option value="14">Last 14 Days</option>
+        <option value="30">Last 30 Days</option>
+        <option value="45">Last 45 Days</option>
+        <option value="day">Single Day&hellip;</option>
+      </select></label>
+
+    <label class="ctl ctx" id="ctlDay" hidden><span class="lab">Day</span>
+      <select id="selDay" aria-label="Day shown"></select></label>
+
+    <label class="ctl"><span class="lab">Records</span>
+      <select id="selType" aria-label="Kinds of record shown">
+        <option value="hl" selected>Highs and Lows</option>
+        <option value="hx">Record Highs</option>
+        <option value="ln">Record Lows</option>
+        <option value="hn">Record Warm Lows</option>
+        <option value="lx">Record Cold Highs</option>
+        <option value="all">All Four Kinds</option>
+      </select></label>
+
+    <span class="spacer"></span>
+
+    <div class="ctl popwrap">
+      <span class="lab">&nbsp;</span>
+      <button id="btnLayers" type="button" class="dd" aria-haspopup="dialog" aria-expanded="false" aria-controls="popLayers">Layers</button>
+    </div>
+    <div class="ctl popwrap">
+      <span class="lab">&nbsp;</span>
+      <button id="btnPng" type="button" title="Save the map as a PNG picture">PNG</button>
+    </div>
+    <div class="ctl popwrap panelbtn">
+      <span class="lab">&nbsp;</span>
+      <button id="btnPanel" type="button" aria-pressed="true" title="Show or hide the dashboard panel">Panel</button>
+    </div>
+  </div>
+
+  <div id="main">
+    <div id="mapwrap">
+      <div id="map" tabindex="0" role="application" aria-label="Map of temperature records. Arrow keys pan, plus and minus zoom"></div>
+      <canvas id="mk" aria-hidden="true"></canvas>
+      <div id="empty" class="emptychip" hidden>No records broken in this period</div>
+      <div id="legend"></div>
+      <button id="lgTab" type="button" class="lgtab noexport" aria-label="Show legend" title="Show legend" hidden>Legend <span aria-hidden="true">&#9652;</span></button>
+      <div id="tip" role="status" aria-live="off"></div>
+      <div id="loading" role="status" aria-live="polite">Loading&hellip;</div>
+      <div id="toast"></div>
+      <div id="nodata"><div><b>No record data yet</b><br>The first build is probably still running. Try again in a few minutes.</div></div>
+
+      <div id="popLayers" class="pop pop-layers" role="dialog" aria-label="Layers" hidden>
+        <div class="pophead"><b>Layers</b><button type="button" class="quiet popclose" aria-label="Close">Done</button></div>
+        <label class="frow"><span>Basemap</span><select id="selBase" aria-label="Basemap"><option value="light">Light (vector)</option><option value="dark">Dark (vector)</option></select></label>
+        <div class="chkgrid">
+          <label><input type="checkbox" id="chkStates" checked> Borders</label>
+          <label><input type="checkbox" id="chkCounties"> Counties</label>
+          <label><input type="checkbox" id="chkLabels" checked> Place names</label>
+          <label><input type="checkbox" id="chkShore" checked> Coastlines</label>
+          <label><input type="checkbox" id="chkGrat"> Lat/lon grid</label>
+          <label><input type="checkbox" id="chkScale" checked> Scale bar</label>
+          <label><input type="checkbox" id="chkLegend" checked> Legend</label>
+          <label><input type="checkbox" id="chkValues"> Temperatures</label>
+          <label><input type="checkbox" id="chkTies" checked> Tied records</label>
+        </div>
+      </div>
+    </div>
+
+    <aside id="side" aria-label="Dashboard">
+      <section class="card" aria-label="Totals for the period">
+        <div id="tiles" class="tiles"></div>
+        <div id="xtra" class="xtra"></div>
+      </section>
+
+      <section class="card" aria-label="Records per day">
+        <div class="chead"><b>Records Per Day</b><span id="chartNote" class="cnote"></span></div>
+        <div id="chart" class="chart"></div>
+        <div id="chartLegend" class="clegend"></div>
+      </section>
+
+      <section class="card tablecard" aria-label="Records in the period">
+        <div class="chead"><b id="tblTitle">Records</b>
+          <label class="sortlab">Sort <select id="selSort" aria-label="Sort the list">
+            <option value="m">Largest Margin</option><option value="d">Newest</option><option value="n">Station</option></select></label>
+        </div>
+        <div id="tbl" class="tbl" role="list"></div>
+      </section>
+    </aside>
+  </div>
+
+  <dialog id="dlgHelp" aria-label="Help and sources">
+    <div class="pophead"><b>Help and sources</b><button type="button" id="helpClose" class="quiet">Close</button></div>
+    <div class="helpbody">
+      <h4>Using the dashboard</h4>
+      <ul>
+        <li><b>Period</b> sets how many days back the map, the totals and the list cover; <b>Single Day</b> picks one. Click a bar in <b>Records Per Day</b> to jump to that day.</li>
+        <li><b>Records</b> chooses which kinds to show. Click a total at the top of the panel to show only that kind; click it again to go back.</li>
+        <li>Each marker is one station. Its shape and color give the kind of record, its size how far the old record was beaten, and a hollow marker means the record was only tied. When a station has more than one record in the period, the largest is drawn and a number shows how many.</li>
+        <li><b>Hover</b> over a marker to list every record there; on a phone, tap it. Click a marker or a row in the list to find the other.</li>
+        <li><b>Layers</b> turns basemap layers, the legend, the temperature labels and tied records on or off. <b>PNG</b> saves the map with its title, legend and credit line.</li>
+      </ul>
+      <h4>What counts as a record</h4>
+      <ul>
+        <li><b>Record High</b>: the day's highest temperature is higher than on the same calendar day in every earlier year of the station's record. <b>Record Low</b>: the day's lowest temperature is lower than on that day in every earlier year.</li>
+        <li><b>Record Warm Low</b> (a record high minimum): the overnight low was warmer than ever before on that day. <b>Record Cold High</b> (a record low maximum): the afternoon high was colder than ever before on that day.</li>
+        <li>A day is compared only with earlier years, and a station needs at least 30 earlier years of data for that day. February 29 is compared with other February 29ths.</li>
+        <li>Days are Eastern standard time days, as ACIS keeps them. A day still in progress is never used.</li>
+      </ul>
+      <h4>Sources and caution</h4>
+      <p class="note">Data: NOAA ThreadEx daily extremes (combined, long-record stations) through the Applied Climate Information System (ACIS), Northeast Regional Climate Center and the other Regional Climate Centers. This is the same series xmACIS2 reads. The page is rebuilt several times a day.</p>
+      <p class="note">The newest days are preliminary and can change as observations are quality controlled. This page finds records by comparing daily values with the station's history; it is not the National Weather Service's official record list, and a record the NWS confirms or removes later may differ.</p>
+      <p class="note">Basemap: Natural Earth, US Census Bureau and GeoNames, drawn by this page. Data compiled and map created by Aaron Perry (aaronperry-dev.github.io).</p>
+    </div>
+  </dialog>
+</div>
+
+<script src="leaflet.js?v=__V:leaflet.js__"></script>
+<script src="basemap.js?v=__V:basemap.js__"></script>
+<script src="app.js?v=__V:app.js__"></script>
+</body>
+</html>

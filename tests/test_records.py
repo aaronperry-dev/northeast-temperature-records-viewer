@@ -1,0 +1,254 @@
+"""Offline tests: the record logic, the ACIS reply parsing and a whole build against a fake ACIS (no network).   python -m pytest -q"""
+import datetime as dt
+import json
+import random
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import acis as acis_mod  # noqa: E402
+import build as B  # noqa: E402
+import records as R  # noqa: E402
+
+NOW = dt.datetime(2026, 12, 16, 15, 0, tzinfo=dt.timezone.utc)      # 10:00 EST on 16 Dec: the 15th is the newest complete day
+
+
+def series(first=1950, last="2026-12-16", seed=1, special=None):
+    """Synthetic daily (date, maxt, mint) rows from `first` to `last`; `special` overrides single days."""
+    special = special or {}
+    rng = random.Random(seed)
+    rows, d = [], dt.date(first, 1, 1)
+    end = dt.date.fromisoformat(last)
+    while d <= end:
+        doy = d.timetuple().tm_yday
+        base = 52 + 28 * (1 - abs(doy - 200) / 165.0 if abs(doy - 200) < 165 else -0.2)
+        tx = round(base + rng.randint(-9, 9))
+        tn = tx - rng.randint(8, 20)
+        rows.append((d.isoformat(), special.get(d.isoformat(), (tx, tn))[0], special.get(d.isoformat(), (tx, tn))[1]))
+        d += dt.timedelta(days=1)
+    return rows
+
+
+class FakeAcis:
+    """Stands in for acis.Acis: station lookup and StnData over synthetic series."""
+    def __init__(self, stations, data):
+        self._stations, self.data, self.calls, self.log = stations, data, 0, []
+
+    def stations(self, states):
+        return [s for s in self._stations if s["state"] in states]
+
+    def daily(self, sid, sdate="por", edate="por"):
+        self.calls += 1
+        self.log.append((sid, sdate, edate))
+        if sid not in self.data:
+            raise acis_mod.AcisError(f"StnData: invalid sid {sid}")
+        meta, rows = self.data[sid]
+        lo = "0000-00-00" if sdate == "por" else sdate
+        hi = "9999-99-99" if edate == "por" else edate
+        return meta, [r for r in rows if lo <= r[0] <= hi]
+
+
+# ---------------------------------------------------------------------------------------------- parsing
+def test_num_reads_acis_values():
+    assert acis_mod.num("72") == 72.0
+    assert acis_mod.num("-4") == -4.0
+    assert acis_mod.num("33.5") == 33.5
+    assert acis_mod.num("M") is None and acis_mod.num("") is None and acis_mod.num(None) is None
+    assert acis_mod.num(70) == 70.0
+
+
+def test_threadex_sid():
+    assert acis_mod.threadex_sid("BOSthr 9") == "BOSthr 9"
+    assert acis_mod.threadex_sid("BOSthr") is None                  # needs the id type
+    assert acis_mod.threadex_sid("KBOS 5") is None
+    assert acis_mod.threadex_sid("725090 1") is None
+
+
+# ---------------------------------------------------------------------------------------------- the record logic
+def test_table_holds_extremes_and_years():
+    rows = [("1990-12-14", 40, 30), ("2001-12-14", 45, 20), ("2010-12-14", 45, 35), ("2015-12-14", 30, 20)]
+    e = R.build_table(rows, 2020)["12-14"]
+    assert e["hx"] == [45, [2001, 2010]]                       # a tie in the past keeps both years
+    assert e["lx"] == [30, [2015]]
+    assert e["hn"] == [35, [2010]] and e["ln"] == [20, [2001, 2015]]
+    assert e["nx"] == 4 and e["nn"] == 4
+
+
+def test_table_ignores_years_after_the_cutoff():
+    rows = [("2000-12-14", 40, 30), ("2025-12-14", 90, -20)]
+    e = R.build_table(rows, 2024)["12-14"]
+    assert e["hx"][0] == 40 and e["ln"][0] == 30
+
+
+def test_a_day_is_never_compared_with_itself_or_later_years():
+    rows = series(1950, "2024-12-31")
+    table = R.build_table(rows, 2024)
+    recent = {"2025-12-14": (99, -40), "2026-12-14": (98, -39)}
+    ev = R.find_events(table, 2024, recent, ["2025-12-14", "2026-12-14"], 30)
+    by = {(e["d"], e["t"]): e for e in ev}
+    assert by[("2025-12-14", "hx")]["v"] == 99 and not by[("2025-12-14", "hx")]["tie"]
+    # 2026 is checked against the table AND 2025, so 98 does not beat 99
+    assert ("2026-12-14", "hx") not in by and ("2026-12-14", "ln") not in by
+    assert by[("2025-12-14", "ln")]["v"] == -40
+
+
+def test_broken_tied_and_all_four_kinds():
+    base = series(1950, "2025-12-31", seed=3)
+    table = R.build_table(base, 2024)
+    e = R.prior(table, {k[0]: (k[1], k[2]) for k in base if k[0].startswith("2025")}, "12-14", 2026, 2024)
+    recent = {
+        "2026-12-14": (e["hx"][0] + 3, e["ln"][0] - 4),            # record high and record low
+        "2026-12-13": (None, None),
+    }
+    e13 = R.prior(table, {k[0]: (k[1], k[2]) for k in base if k[0].startswith("2025")}, "12-13", 2026, 2024)
+    recent["2026-12-13"] = (e13["hx"][0], e13["hn"][0] + 1)        # tied high; record warm low
+    e12 = R.prior(table, {k[0]: (k[1], k[2]) for k in base if k[0].startswith("2025")}, "12-12", 2026, 2024)
+    recent["2026-12-12"] = (e12["lx"][0] - 1, e12["ln"][0] + 5)    # record cold high only
+    ev = R.find_events(table, 2024, recent, ["2026-12-12", "2026-12-13", "2026-12-14"], 30)
+    got = {(x["d"], x["t"]): x for x in ev}
+    assert got[("2026-12-14", "hx")]["v"] - got[("2026-12-14", "hx")]["p"] == 3
+    assert got[("2026-12-14", "ln")]["p"] - got[("2026-12-14", "ln")]["v"] == 4
+    assert got[("2026-12-13", "hx")]["tie"] is True
+    assert got[("2026-12-13", "hn")]["tie"] is False
+    assert got[("2026-12-12", "lx")]["tie"] is False
+    assert ("2026-12-12", "ln") not in got and ("2026-12-12", "hx") not in got
+
+
+def test_short_records_are_not_called_records():
+    table = R.build_table([("2020-12-14", 40, 30), ("2021-12-14", 41, 31)], 2024)
+    assert R.find_events(table, 2024, {"2026-12-14": (99, 99)}, ["2026-12-14"], 30) == []
+    assert len(R.find_events(table, 2024, {"2026-12-14": (99, 99)}, ["2026-12-14"], 2)) == 2
+
+
+def test_leap_day():
+    rows = [("1952-02-29", 50, 30), ("1956-02-29", 55, 35), ("1960-02-29", 40, 25)]
+    table = R.build_table(rows, 2024)
+    assert table["02-29"]["hx"] == [55, [1956]]
+    ev = R.find_events(table, 2024, {"2028-02-29": (60, 20)}, ["2028-02-29"], 3)
+    assert {e["t"] for e in ev} == {"hx", "ln"}
+
+
+# ---------------------------------------------------------------------------------------------- a whole build
+def make_fake():
+    special = {"2026-12-15": (95, -45), "2026-12-16": (120, -90)}          # the 16th is today: must not count
+    stations = [
+        {"sid": "AAAthr 9", "name": "Alpha Area", "state": "ME", "lat": 44.8, "lon": -68.8},
+        {"sid": "BBBthr 9", "name": "Bravo Area", "state": "MA", "lat": 42.36, "lon": -71.0},
+        {"sid": "CCCthr 9", "name": "Far Away", "state": "CA", "lat": 34.0, "lon": -118.0},
+    ]
+    data = {
+        "AAAthr 9": ({"name": "Alpha Area", "state": "ME", "lat": 44.8, "lon": -68.8}, series(seed=1, special=special)),
+        "BBBthr 9": ({"name": "Bravo Area", "state": "MA", "lat": 42.36, "lon": -71.0}, series(seed=2)),
+        "CCCthr 9": ({"name": "Far Away", "state": "CA", "lat": 34.0, "lon": -118.0}, series(seed=3)),
+    }
+    return FakeAcis(stations, data)
+
+
+def test_build_end_to_end_and_cache(tmp_path):
+    fake = make_fake()
+    out = B.build(fake, tmp_path / "out", tmp_path / "cache", states=["ME", "MA"], lookback=10, seeds=["ZZZthr"], now=NOW)
+    assert out["through"] == "2026-12-15"                          # the 16th (today) is not complete
+    assert out["dates"][-1] == "2026-12-15" and len(out["dates"]) == 10
+    assert [s["id"] for s in out["stations"]] == ["BBBthr", "AAAthr"] or [s["id"] for s in out["stations"]] == ["AAAthr", "BBBthr"]
+    ids = {s["id"] for s in out["stations"]}
+    assert ids == {"AAAthr", "BBBthr"}                             # the California station and the unknown seed are left out
+    alpha = [s for s in out["stations"] if s["id"] == "AAAthr"][0]
+    idx = out["stations"].index(alpha)
+    ev = {(e["d"], e["t"]): e for e in out["events"] if e["s"] == idx}
+    assert ev[("2026-12-15", "hx")]["v"] == 95 and not ev[("2026-12-15", "hx")]["tie"]
+    assert ev[("2026-12-15", "ln")]["v"] == -45
+    assert not any(e["d"] == "2026-12-16" for e in out["events"])
+    assert len(out["reporting"]) == 10 and out["reporting"][-1] == 2
+    assert json.loads((tmp_path / "out" / "records.json").read_text())["events"] == out["events"]
+    assert (tmp_path / "cache" / "AAAthr.json").is_file()
+
+    # second run: uses the cache, only asks for the years after it, and gets the same answer
+    fake2 = make_fake()
+    out2 = B.build(fake2, tmp_path / "out2", tmp_path / "cache", states=["ME", "MA"], lookback=10, seeds=[], now=NOW)
+    assert out2["events"] == out["events"]
+    asked = [c for c in fake2.log if c[0] == "AAAthr 9"]
+    assert asked == [("AAAthr 9", "2025-01-01", "2026-12-15")]
+
+
+def test_build_with_no_stations_returns_none(tmp_path):
+    fake = FakeAcis([], {})
+    assert B.build(fake, tmp_path / "o", tmp_path / "c", seeds=["QQQthr"], now=NOW) is None
+
+
+def test_build_survives_a_failed_lookup(tmp_path):
+    fake = make_fake()
+
+    def boom(states):
+        raise acis_mod.AcisError("StnMeta: nope")
+    fake.stations = boom
+    out = B.build(fake, tmp_path / "o", tmp_path / "c", states=["ME", "MA"], lookback=5, seeds=["AAAthr", "BBBthr"], now=NOW)
+    assert {s["id"] for s in out["stations"]} == {"AAAthr", "BBBthr"}
+
+
+def test_est_today():
+    assert B.est_today(dt.datetime(2026, 12, 16, 4, 59, tzinfo=dt.timezone.utc)) == dt.date(2026, 12, 15)
+    assert B.est_today(dt.datetime(2026, 12, 16, 5, 0, tzinfo=dt.timezone.utc)) == dt.date(2026, 12, 16)
+
+
+# ---------------------------------------------------------------------------------------------- ACIS replies, as the live service sends them
+class FakeSession:
+    def __init__(self, reply, status=200):
+        self.reply, self.status, self.headers = reply, status, {}
+        self.sent = []
+
+    def post(self, url, json=None, timeout=None):
+        self.sent.append((url, json))
+        outer = self
+
+        class R:
+            status_code = outer.status
+
+            def json(self_):
+                return outer.reply
+        return R()
+
+
+def test_stations_finds_threadex_without_coordinates():
+    reply = {"meta": [
+        {"state": "MA", "sids": ["14739 1", "BOS 3", "KBOS 5"], "ll": [-71.00975, 42.36057], "name": "BOSTON LOGAN INTERNATIONAL AIRPORT"},
+        {"state": "MA", "sids": ["BOSthr 9"], "name": "Boston Area"},                 # no ll, as ACIS sends it
+        {"state": "NJ", "sids": ["BELN4thr 9"], "name": "Belvidere Area"},            # a 5-character id
+        {"state": "NY", "sids": ["725090 1"], "ll": [-70.0, 40.0], "name": "Not threaded"},
+    ]}
+    a = acis_mod.Acis(session=FakeSession(reply), pause=0)
+    got = {s["sid"]: s for s in a.stations(["MA", "NJ"])}
+    assert set(got) == {"BOSthr 9", "BELN4thr 9"}
+    assert (got["BOSthr 9"]["lat"], got["BOSthr 9"]["lon"]) == (42.36057, -71.00975)      # from the airport with the same FAA code
+    assert got["BELN4thr 9"]["lat"] is None
+
+
+def test_daily_parses_rows_and_meta():
+    reply = {"meta": {"name": "Boston Area", "state": "MA"}, "data": [["2026-12-14", "59", "43"], ["2026-12-15", "65", "M"], ["bad", "1", "2"]]}
+    a = acis_mod.Acis(session=FakeSession(reply), pause=0)
+    meta, rows = a.daily("BOSthr 9", "2026-12-14", "2026-12-15")
+    assert meta["name"] == "Boston Area" and "lat" not in meta
+    assert rows == [("2026-12-14", 59.0, 43.0), ("2026-12-15", 65.0, None)]
+
+
+def test_an_acis_error_is_raised_not_retried():
+    s = FakeSession({"error": "Invalid sid"})
+    a = acis_mod.Acis(session=s, pause=0, retries=3)
+    try:
+        a.daily("XXXthr 9")
+        assert False, "should raise"
+    except acis_mod.AcisError as e:
+        assert "Invalid sid" in str(e)
+    assert len(s.sent) == 1
+
+
+def test_num_negative_zero():
+    assert str(acis_mod.num("-0")) == "0.0"
+
+
+def test_locations_cover_the_states_and_ids_parse():
+    import stations
+    assert len(stations.LOCATIONS) >= 50
+    for code, (st, name, (lat, lon)) in stations.LOCATIONS.items():
+        assert acis_mod.threadex_sid(code + "thr 9"), code
+        assert 36 < lat < 48 and -83 < lon < -66, code
