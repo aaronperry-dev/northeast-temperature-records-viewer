@@ -38,7 +38,7 @@ class FakeAcis:
     def stations(self, states):
         return [s for s in self._stations if s["state"] in states]
 
-    def daily(self, sid, sdate="por", edate="por"):
+    def daily(self, sid, sdate="por", edate="por", include_obs_time=False):
         self.calls += 1
         self.log.append((sid, sdate, edate))
         if sid not in self.data:
@@ -46,7 +46,10 @@ class FakeAcis:
         meta, rows = self.data[sid]
         lo = "0000-00-00" if sdate == "por" else sdate
         hi = "9999-99-99" if edate == "por" else edate
-        return meta, [r for r in rows if lo <= r[0] <= hi]
+        out = [r for r in rows if lo <= r[0] <= hi]
+        if not include_obs_time:
+            out = [r[:3] for r in out]
+        return meta, out
 
 
 # ---------------------------------------------------------------------------------------------- parsing
@@ -330,3 +333,130 @@ def test_find_events_keeps_most_recent_tied_years():
     table = R.build_table(rows, 2024)
     ev = R.find_events(table, 2024, {"2026-12-14": (50, 32)}, ["2026-12-14"], 30)
     assert ev[0]["y"] == [1980, 1995, 2010] and ev[0]["tie"] is True
+
+
+# ---------------------------------------------------------------------------------------------- observation-time / preliminary detection
+def test_unpack_cell_and_daily_with_obs_time():
+    assert acis_mod.unpack_cell("72") == (72.0, None)
+    assert acis_mod.unpack_cell(["44", 7]) == (44.0, 7)
+    assert acis_mod.unpack_cell(["38", 1, " "]) == (38.0, 1)
+    assert acis_mod.unpack_cell(["M", 0, "M"]) == (None, 0)
+    assert acis_mod.unpack_cell(["-0", 1]) == (0.0, 1)
+    assert acis_mod.unpack_cell(["44", True]) == (44.0, None)
+
+    reply = {
+        "meta": {"name": "MOUNT WASHINGTON", "state": "NH", "ll": [-71.30336, 44.27018]},
+        "data": [
+            ["2025-12-13", ["7", 1, " "], ["-1", 1, " "]],
+            ["2025-12-14", ["M", 0, "M"], ["-15", 1, " "]],
+            ["2025-12-15", ["-2", 1, " "], ["M", 0, "M"]],
+            ["2026-12-15", ["44", 7], ["39", 7]],
+        ],
+    }
+    sess = FakeSession(reply)
+    a = acis_mod.Acis(session=sess, pause=0)
+    meta, rows = a.daily("KMWN 5", "2025-12-13", "2026-12-15", include_obs_time=True)
+    assert sess.sent[0][1]["elems"] == [{"name": "maxt", "add": "t"}, {"name": "mint", "add": "t"}]
+    assert meta["lat"] == 44.27018
+    assert rows == [
+        ("2025-12-13", 7.0, -1.0, 1, 1),
+        ("2025-12-14", None, -15.0, 0, 1),
+        ("2025-12-15", -2.0, None, 1, 0),
+        ("2026-12-15", 44.0, 39.0, 7, 7),
+    ]
+
+
+def test_baseline_obs_hour_and_sanitize_preserve_obs_codes():
+    kmwn_settled = [
+        ("1992-12-15", 38.0, 34.0, 1, 1),
+        ("2025-12-13", 7.0, -1.0, 1, 1),
+        ("2025-12-14", None, -15.0, 0, 1),
+        ("2025-12-15", -2.0, None, 1, 0),
+    ]
+    assert R.baseline_obs_hour(kmwn_settled, min_samples=3) == 1
+    assert R.baseline_obs_hour(kmwn_settled, min_samples=10) is None
+    # Missing-only rows (t=0) never form a baseline
+    assert R.baseline_obs_hour([("2025-12-14", None, None, 0, 0)] * 40, min_samples=5) is None
+    # COOP-style station settled at t=7 keeps 7 as baseline
+    assert R.baseline_obs_hour([("2025-12-15", 30.0, 15.0, 7, 7)] * 20, min_samples=30) == 7
+
+    san = R.sanitize_rows([
+        ("2026-12-14", 190.0, 20.0, 7, 7),
+        ("2026-12-15", 30.0, 40.0, 7, 7),
+        ("2026-12-16", 44.0, 39.0, 7, 1),
+    ])
+    assert san == [
+        ("2026-12-14", None, 20.0, None, 7),
+        ("2026-12-15", None, None, None, None),
+        ("2026-12-16", 44.0, 39.0, 7, 1),
+    ]
+
+
+def test_find_events_tags_prelim_per_element():
+    rows = [(f"{y}-12-15", 38.0, 34.0) for y in range(1990, 2025)]
+    table = R.build_table(rows, 2024)
+    recent = {"2025-12-15": (-2.0, None), "2026-12-15": (44.0, 39.0)}
+    # High (44) settled at t=1; warm low (39) preliminary at t=7
+    obs_times = {"2026-12-15": (1, 7)}
+    ev = R.find_events(table, 2024, recent, ["2026-12-15"], 30, obs_times=obs_times, settled_t=1)
+    by_t = {e["t"]: e for e in ev}
+    assert by_t["hn"]["prelim"] is True and by_t["hn"]["obs_t"] == 7 and by_t["hn"]["settled_t"] == 1
+    assert "prelim" not in by_t["hx"]
+
+    # COOP station whose settled_t is 7 does not false-positive on t=7
+    ev_coop = R.find_events(table, 2024, recent, ["2026-12-15"], 30, obs_times={"2026-12-15": (7, 7)}, settled_t=7)
+    assert all("prelim" not in e for e in ev_coop)
+
+
+def test_build_detects_kmwn_prelim_from_fresh_and_legacy_cache(tmp_path):
+    class CatalogAcis(FakeAcis):
+        def station_catalog(self, states, include_asos=True):
+            return {"threadex": [], "asos": self._stations if include_asos else []}
+
+    kmwn_rows = []
+    d = dt.date(1990, 1, 1)
+    while d <= dt.date(2026, 12, 15):
+        ds = d.isoformat()
+        if ds == "1992-12-15":
+            kmwn_rows.append((ds, 38.0, 34.0, 1, 1))
+        elif ds == "2025-12-13":
+            kmwn_rows.append((ds, 7.0, -1.0, 1, 1))
+        elif ds == "2025-12-14":
+            kmwn_rows.append((ds, None, -15.0, 0, 1))
+        elif ds == "2025-12-15":
+            kmwn_rows.append((ds, -2.0, None, 1, 0))
+        elif ds == "2026-12-15":
+            kmwn_rows.append((ds, 44.0, 39.0, 7, 7))
+        elif ds.startswith("2026-12-"):
+            kmwn_rows.append((ds, 25.0, 10.0, 7, 7))
+        else:
+            kmwn_rows.append((ds, 20.0, 5.0, 1, 1))
+        d += dt.timedelta(days=1)
+
+    stns = [{
+        "sid": "KMWN 5", "src": "asos", "code": "KMWN", "faa": "MWN", "uid": 17642,
+        "name": "MOUNT WASHINGTON", "state": "NH", "lat": 44.2702, "lon": -71.3034,
+        "vdr_start": "1990-01-01", "vdr_end": "2026-12-15",
+    }]
+    data = {"KMWN 5": ({"name": "MOUNT WASHINGTON", "state": "NH", "lat": 44.2702, "lon": -71.3034}, kmwn_rows)}
+    fake = CatalogAcis(stns, data)
+
+    # Fresh build persists obs_t=1 in cache and flags 2026-12-15 warm low (39 vs 34 in 1992) as prelim
+    out = B.build(fake, tmp_path / "out", tmp_path / "cache", states=["NH"], lookback=5, seeds=[], now=NOW)
+    cache_json = json.loads((tmp_path / "cache" / "KMWN_5.json").read_text())
+    assert cache_json["obs_t"] == 1
+    hn = next(e for e in out["events"] if e["d"] == "2026-12-15" and e["t"] == "hn")
+    assert hn["v"] == 39 and hn["p"] == 34 and hn["y"] == [1992]
+    assert hn["prelim"] is True and hn["obs_t"] == 7 and hn["settled_t"] == 1
+
+    # Cached run reuses saved obs_t=1 without needing full POR download
+    out2 = B.build(fake, tmp_path / "out2", tmp_path / "cache", states=["NH"], lookback=5, seeds=[], now=NOW)
+    assert out2["events"] == out["events"]
+
+    # Legacy cache (no obs_t key) still derives baseline=1 from 2025 tail rows and flags 2026-12-15
+    legacy_dir = tmp_path / "legacy_cache"
+    legacy_dir.mkdir()
+    del cache_json["obs_t"]
+    (legacy_dir / "KMWN_5.json").write_text(json.dumps(cache_json))
+    out3 = B.build(fake, tmp_path / "out3", legacy_dir, states=["NH"], lookback=5, seeds=[], now=NOW)
+    assert out3["events"] == out["events"]

@@ -39,6 +39,7 @@
   const yearList = (y) => (y.length > 1 ? y.slice(0, -1).join(', ') + ' and ' + y[y.length - 1] : String(y[0]));
   const prevText = (e) => `${e.p}\u00b0 in ${yearList(e.y)}`;      // "48° in 2019", "48° in 1975 and 2015"
   const marginText = (e) => (e.tie ? 'Tied' : '+' + e.m + '\u00b0');
+  const prelimTip = (e) => `Preliminary ACIS observation window (obs code ${e.obs_t} vs. settled archive code ${e.settled_t}); daily max/min may shift relative to a midnight-to-midnight report until finalized.`;
 
   // ------------------------------------------------------------------------------------------------ dates and station networks
   const fmtDay = (d, wd) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', weekday: wd ? 'short' : undefined, timeZone: 'UTC' });
@@ -259,6 +260,12 @@
         meta.appendChild(document.createTextNode(' \u00b7 '));
         meta.appendChild(el('span', 'sbadge thr', 'ThreadEx'));
       }
+      if (e.prelim) {
+        meta.appendChild(document.createTextNode(' \u00b7 '));
+        const pb = el('span', 'sbadge prelim', 'Prelim');
+        pb.title = prelimTip(e);
+        meta.appendChild(pb);
+      }
       who.appendChild(meta);
       row.appendChild(who);
       row.appendChild(el('div', 'val', e.v + '\u00b0'));
@@ -394,9 +401,17 @@
       const r = el('div', 'tr'), l = el('span');
       const k = el('i', 'tk'); k.style.background = mcol(e.t); l.appendChild(k);
       l.appendChild(document.createTextNode(`${fmtDay(e.d)} ${TYPES[e.t].short} ${e.v}\u00b0`));
+      if (e.prelim) {
+        const pb = el('span', 'tprelim', 'Prelim');
+        pb.title = prelimTip(e);
+        l.appendChild(document.createTextNode(' '));
+        l.appendChild(pb);
+      }
       r.appendChild(l); r.appendChild(el('b', null, marginText(e)));
       tip.appendChild(r);
-      tip.appendChild(el('div', 'tsub', (e.tie ? 'Ties the record: ' : 'Previously set: ') + prevText(e)));
+      const sub = (e.tie ? 'Ties the record: ' : 'Previously set: ') + prevText(e)
+        + (e.prelim ? ` \u00b7 prelim obs code ${e.obs_t} vs. ${e.settled_t}` : '');
+      tip.appendChild(el('div', 'tsub', sub));
     }
     if (evs.length > 6) tip.appendChild(el('div', 'tp', `${evs.length - 6} more in the list`));
     tip.style.display = 'block';

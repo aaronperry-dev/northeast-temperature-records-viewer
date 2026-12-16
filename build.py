@@ -23,7 +23,7 @@ import sys
 from pathlib import Path
 
 from acis import Acis, AcisError, threadex_sid
-from records import build_table, find_events, sanitize_rows, table_from_json, table_to_json
+from records import baseline_obs_hour, build_table, find_events, sanitize_rows, table_from_json, table_to_json
 from stations import LOCATIONS
 
 # Postal codes the page covers: New England, New York, New Jersey, Pennsylvania, Delaware, Maryland and D.C.
@@ -136,8 +136,31 @@ def cache_read_path(cache_dir, sid, src="thr"):
     return p
 
 
+def _fetch_daily(acis, sid, sdate, edate):
+    """Request ACIS obs-time codes when supported; fall back for older stand-ins returning 3-tuples."""
+    try:
+        return acis.daily(sid, sdate, edate, include_obs_time=True)
+    except TypeError:
+        return acis.daily(sid, sdate, edate)
+
+
+def _settled_obs_hour(rows, through, year, from_cache=False):
+    """Station's usual settled ACIS obs-time code, preferring recent settled years over old COOP eras or the current year."""
+    if not from_cache:
+        code = baseline_obs_hour([r for r in rows if int(r[0][:4]) == through], min_samples=300)
+        if code is not None:
+            return code
+        code = baseline_obs_hour([r for r in rows if through - 4 <= int(r[0][:4]) <= through], min_samples=30)
+        if code is not None:
+            return code
+    code = baseline_obs_hour([r for r in rows if int(r[0][:4]) == through + 1], min_samples=30)
+    if code is not None:
+        return code
+    return baseline_obs_hour([r for r in rows if int(r[0][:4]) < year], min_samples=30)
+
+
 def load_station(acis, sid, cache_dir, year, last_complete, refresh=False, src="thr"):
-    """-> dict(sid, src, meta, table, through, recent, por, max_obs_years) or raises AcisError."""
+    """-> dict(sid, src, meta, table, through, recent, obs_times, settled_t, por, max_obs_years) or raises AcisError."""
     read_path = cache_read_path(cache_dir, sid, src)
     write_path = cache_write_path(cache_dir, sid)
     cached = None
@@ -150,24 +173,50 @@ def load_station(acis, sid, cache_dir, year, last_complete, refresh=False, src="
         except (ValueError, KeyError):
             cached = None
     if cached:
-        meta, rows = acis.daily(sid, f"{through + 1}-01-01", last_complete)
+        meta, rows = _fetch_daily(acis, sid, f"{through + 1}-01-01", last_complete)
         if src == "asos":
             rows = sanitize_rows(rows)
+        raw_t = cached.get("obs_t")
+        settled_t = raw_t if isinstance(raw_t, int) and not isinstance(raw_t, bool) and raw_t > 0 else None
+        if settled_t is None:
+            settled_t = _settled_obs_hour(rows, through, year, from_cache=True)
         por = cached.get("por")
         meta = {**cached.get("meta", {}), **{k: v for k, v in meta.items() if v is not None}}
     else:
-        meta, rows = acis.daily(sid, "por", "por")
+        meta, rows = _fetch_daily(acis, sid, "por", "por")
         if src == "asos":
             rows = sanitize_rows(rows)
         through = year - 2
         table = build_table(rows, through)
+        settled_t = _settled_obs_hour(rows, through, year, from_cache=False)
         first = next((r[0][:4] for r in rows if r[1] is not None or r[2] is not None), None)
         por = int(first) if first else None
         write_path.parent.mkdir(parents=True, exist_ok=True)
-        write_path.write_text(json.dumps({**table_to_json(table, through), "por": por, "meta": meta}, separators=(",", ":")))
-    recent = {d: (a, b) for d, a, b in rows if int(d[:4]) > through and d <= last_complete and (a is not None or b is not None)}
+        payload = {**table_to_json(table, through), "por": por, "meta": meta}
+        if settled_t is not None:
+            payload["obs_t"] = settled_t
+        write_path.write_text(json.dumps(payload, separators=(",", ":")))
+    recent = {}
+    obs_times = {}
+    for r in rows:
+        d, a, b = r[0], r[1], r[2]
+        if int(d[:4]) > through and d <= last_complete and (a is not None or b is not None):
+            recent[d] = (a, b)
+            if len(r) >= 5:
+                obs_times[d] = (r[3], r[4])
     max_obs_years = max((max(v["nx"], v["nn"]) for v in table.values()), default=0)
-    return {"sid": sid, "src": src, "meta": meta, "table": table, "through": through, "recent": recent, "por": por, "max_obs_years": max_obs_years}
+    return {
+        "sid": sid,
+        "src": src,
+        "meta": meta,
+        "table": table,
+        "through": through,
+        "recent": recent,
+        "obs_times": obs_times,
+        "settled_t": settled_t,
+        "por": por,
+        "max_obs_years": max_obs_years,
+    }
 
 
 # ---------------------------------------------------------------------------------------------- the whole build
@@ -329,7 +378,15 @@ def build(
         if src == "asos":
             entry["code"] = s["meta"].get("code") or s["sid"].split()[0]
         stations.append(entry)
-        for e in find_events(s["table"], s["through"], s["recent"], dates, eff_min):
+        for e in find_events(
+            s["table"],
+            s["through"],
+            s["recent"],
+            dates,
+            eff_min,
+            obs_times=s.get("obs_times"),
+            settled_t=s.get("settled_t"),
+        ):
             e["s"] = idx
             events.append(e)
     events.sort(key=lambda e: (e["d"], e["s"], e["t"]))

@@ -44,6 +44,19 @@ def num(v):
     return float(m.group(1)) + 0.0 if m else None          # + 0.0 turns "-0" into 0
 
 
+def unpack_cell(cell):
+    """Parse an ACIS StnData cell -> (value_or_None, obs_time_int_or_None).
+
+    Handles add="t" (['44', 7]), add="t,f" (['44', 7, ' ']), missing (['M', 0, 'M']), and plain strings ('44').
+    """
+    if isinstance(cell, (list, tuple)):
+        val = num(cell[0]) if cell else None
+        raw_t = cell[1] if len(cell) > 1 else None
+        obs_t = raw_t if isinstance(raw_t, int) and not isinstance(raw_t, bool) else None
+        return val, obs_t
+    return num(cell), None
+
+
 def threadex_sid(s):
     """The ThreadEx id in an ACIS 'sids' entry such as 'BOSthr 9', in the form to send back ('BOSthr 9'), or None."""
     m = re.match(r"^([A-Za-z0-9]{3,6}thr)\s+" + THREADEX_CODE + r"$", str(s).strip())
@@ -202,9 +215,14 @@ class Acis:
         return self.station_catalog(states, include_asos=False)["threadex"]
 
     # ---------------------------------------------------------------------------------------------- data
-    def daily(self, sid, sdate="por", edate="por"):
-        """-> (meta, rows) with rows = [(date 'YYYY-MM-DD', maxt or None, mint or None), ...] and meta = {'name', 'state', 'lat', 'lon'}."""
-        j = self.call("StnData", {"sid": sid, "sdate": sdate, "edate": edate, "elems": ["maxt", "mint"], "meta": "name,state,ll"})
+    def daily(self, sid, sdate="por", edate="por", include_obs_time=False):
+        """-> (meta, rows) with meta = {'name', 'state', 'lat', 'lon'}.
+
+        Default rows are (date, maxt, mint). When include_obs_time=True, ACIS is queried with add="t"
+        and rows are (date, maxt, mint, maxt_t, mint_t), where *_t is the integer observation-time code or None.
+        """
+        elems = [{"name": "maxt", "add": "t"}, {"name": "mint", "add": "t"}] if include_obs_time else ["maxt", "mint"]
+        j = self.call("StnData", {"sid": sid, "sdate": sdate, "edate": edate, "elems": elems, "meta": "name,state,ll"})
         m = j.get("meta") or {}
         meta = {"name": m.get("name"), "state": m.get("state")}
         if m.get("ll"):
@@ -212,5 +230,10 @@ class Acis:
         rows = []
         for r in j.get("data", []):
             if len(r) >= 3 and DATE_RE.match(str(r[0])):
-                rows.append((r[0], num(r[1]), num(r[2])))
+                tx, tx_t = unpack_cell(r[1])
+                tn, tn_t = unpack_cell(r[2])
+                if include_obs_time:
+                    rows.append((r[0], tx, tn, tx_t, tn_t))
+                else:
+                    rows.append((r[0], tx, tn))
         return meta, rows

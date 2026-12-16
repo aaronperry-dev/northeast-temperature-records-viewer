@@ -10,7 +10,7 @@ A day beats a record only against the years BEFORE it: the record for 14 Decembe
 To keep the download small the table is built once from the whole period of record up to a cut-off year and cached; the years after the cut-off come in fresh with every build and are
 folded in (prior()) when a day is checked.
 """
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 TYPES = ("hx", "ln", "hn", "lx")
 
@@ -19,17 +19,48 @@ def _blank():
     return {"hx": None, "lx": None, "hn": None, "ln": None, "nx": 0, "nn": 0}
 
 
+def _valid_obs_t(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
+
+def baseline_obs_hour(rows, min_samples=30):
+    """Most common valid ACIS observation-time code (> 0) for non-missing temps in `rows`, or None."""
+    counts = Counter()
+    for r in rows:
+        if len(r) < 5:
+            continue
+        tx, tn, tx_t, tn_t = r[1], r[2], _valid_obs_t(r[3]), _valid_obs_t(r[4])
+        if tx is not None and tx_t is not None:
+            counts[tx_t] += 1
+        if tn is not None and tn_t is not None:
+            counts[tn_t] += 1
+    if not counts:
+        return None
+    code, n = min(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+    return code if n >= min_samples else None
+
+
 def sanitize_rows(rows, lo=-65.0, hi=135.0):
-    """Drop physically implausible spikes and inverted maxt < mint pairs (common un-QC'd AWOS glitches)."""
+    """Drop physically implausible spikes and inverted maxt < mint pairs (common un-QC'd AWOS glitches).
+
+    Accepts 3-tuples (date, maxt, mint) or 5-tuples (date, maxt, mint, maxt_t, mint_t); clears the matching
+    observation-time code when a temperature is dropped.
+    """
     out = []
-    for d, tx, tn in rows:
+    for r in rows:
+        d, tx, tn = r[0], r[1], r[2]
+        has_t = len(r) >= 5
+        tx_t, tn_t = (r[3], r[4]) if has_t else (None, None)
         if tx is not None and not (lo <= tx <= hi):
             tx = None
+            tx_t = None
         if tn is not None and not (lo <= tn <= hi):
             tn = None
+            tn_t = None
         if tx is not None and tn is not None and tx < tn:
             tx, tn = None, None
-        out.append((d, tx, tn))
+            tx_t, tn_t = None, None
+        out.append((d, tx, tn, tx_t, tn_t) if has_t else (d, tx, tn))
     return out
 
 
@@ -54,9 +85,10 @@ def _upd(e, tx, tn, year):
 
 
 def build_table(rows, through_year):
-    """rows: (date, maxt, mint) in date order, any years; only years <= through_year are used.  -> {'MM-DD': entry}"""
+    """rows: (date, maxt, mint[, ...]) in date order, any years; only years <= through_year are used.  -> {'MM-DD': entry}"""
     t = defaultdict(_blank)
-    for d, tx, tn in rows:
+    for r in rows:
+        d, tx, tn = r[0], r[1], r[2]
         y = int(d[:4])
         if y <= through_year:
             _upd(t[d[5:]], tx, tn, y)
@@ -91,16 +123,30 @@ def check_day(e, tx, tn, min_years):
     return out
 
 
-def find_events(table, through_year, recent, dates, min_years=30):
-    """Every record broken or tied on `dates` ('YYYY-MM-DD' strings).  -> [{'d', 't', 'v', 'p', 'y', 'tie'}]"""
+def find_events(table, through_year, recent, dates, min_years=30, obs_times=None, settled_t=None):
+    """Every record broken or tied on `dates` ('YYYY-MM-DD' strings).
+
+    When `obs_times` ({date: (maxt_t, mint_t)}) and `settled_t` (station's usual settled ACIS obs-time code)
+    are given, events whose element obs-time code (> 0) differs from `settled_t` are tagged with
+    prelim=True, obs_t=<code>, and settled_t=<baseline>.
+    """
+    baseline = _valid_obs_t(settled_t)
     events = []
     for d in dates:
         row = recent.get(d)
         if not row:
             continue
         e = prior(table, recent, d[5:], int(d[:4]), through_year)
+        ot = obs_times.get(d) if obs_times else None
         for t, v, p, years, tied in check_day(e, row[0], row[1], min_years):
-            events.append({"d": d, "t": t, "v": _clean(v), "p": _clean(p), "y": sorted(years)[-3:], "tie": tied})
+            ev = {"d": d, "t": t, "v": _clean(v), "p": _clean(p), "y": sorted(years)[-3:], "tie": tied}
+            if baseline is not None and ot is not None:
+                obs_t = _valid_obs_t(ot[0] if t in ("hx", "lx") else ot[1])
+                if obs_t is not None and obs_t != baseline:
+                    ev["prelim"] = True
+                    ev["obs_t"] = obs_t
+                    ev["settled_t"] = baseline
+            events.append(ev)
     return events
 
 
