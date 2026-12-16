@@ -161,7 +161,7 @@ def test_build_end_to_end_and_cache(tmp_path):
     assert not any(e["d"] == "2026-12-16" for e in out["events"])
     assert len(out["reporting"]) == 10 and out["reporting"][-1] == 2
     assert json.loads((tmp_path / "out" / "records.json").read_text())["events"] == out["events"]
-    assert (tmp_path / "cache" / "AAAthr.json").is_file()
+    assert (tmp_path / "cache" / "AAAthr_9.json").is_file()
 
     # second run: uses the cache, only asks for the years after it, and gets the same answer
     fake2 = make_fake()
@@ -252,3 +252,81 @@ def test_locations_cover_the_states_and_ids_parse():
     for code, (st, name, (lat, lon)) in stations.LOCATIONS.items():
         assert acis_mod.threadex_sid(code + "thr 9"), code
         assert 36 < lat < 48 and -83 < lon < -66, code
+
+
+# ---------------------------------------------------------------------------------------------- ASOS/AWOS support
+def test_station_catalog_finds_and_deduplicates_asos():
+    reply = {"meta": [
+        {"uid": 1, "state": "MA", "sids": ["14739 1", "BOS 3", "KBOS 5"], "ll": [-71.00975, 42.36057], "name": "BOSTON LOGAN INTERNATIONAL AIRPORT", "valid_daterange": [["1936-01-01", "2026-12-15"], ["1936-01-01", "2026-12-15"]]},
+        {"uid": 2, "state": "MA", "sids": ["BOSthr 9"], "name": "Boston Area"},
+        {"uid": 3, "state": "ME", "sids": ["54772 1", "IZG 3", "KIZG 5"], "ll": [-70.9478, 43.9911], "name": "EASTERN SLOPES REGIONAL AIRPORT", "valid_daterange": [["1995-03-01", "2026-12-15"], ["1995-03-01", "2026-12-15"]]},
+        {"uid": 4, "state": "CT", "sids": ["99999 1", "4B8 3"], "ll": [-72.86, 41.69], "name": "ROBERTSON FIELD", "valid_daterange": [["1994-01-01", "2026-12-15"], ["1994-01-01", "2026-12-15"]]},
+        {"uid": 5, "state": "ME", "sids": ["12345 1", "ABC 3"], "ll": [-70.0, 44.0], "name": "TOWN WATER PLANT", "valid_daterange": [["1980-01-01", "2026-12-15"], ["1980-01-01", "2026-12-15"]]},
+        {"uid": 6, "state": "ME", "sids": ["170100 2"], "ll": [-70.1, 44.1], "name": "COOP ONLY SITE", "valid_daterange": [["1950-01-01", "2026-12-15"], ["1950-01-01", "2026-12-15"]]},
+    ]}
+    a = acis_mod.Acis(session=FakeSession(reply), pause=0)
+    cat = a.station_catalog(["MA", "ME", "CT"], include_asos=True)
+    assert {s["sid"] for s in cat["threadex"]} == {"BOSthr 9"}
+    assert {s["sid"] for s in cat["asos"]} == {"KIZG 5", "4B8 3"}
+
+
+def test_build_includes_asos_dedups_and_prefilters(tmp_path):
+    class CatalogAcis(FakeAcis):
+        def __init__(self, thr, asos, data):
+            super().__init__(thr, data)
+            self._asos = asos
+
+        def station_catalog(self, states, include_asos=True):
+            return {
+                "threadex": [s for s in self._stations if s["state"] in states],
+                "asos": [s for s in self._asos if s["state"] in states] if include_asos else [],
+            }
+
+    thr = [{"sid": "AAAthr 9", "src": "thr", "uid": 10, "name": "Alpha Area", "state": "ME", "lat": 44.8, "lon": -68.8}]
+    asos = [
+        {"sid": "KAAA 5", "src": "asos", "code": "KAAA", "faa": "AAA", "uid": 11, "name": "ALPHA INTL ARPT", "state": "ME", "lat": 44.8, "lon": -68.8, "vdr_start": "1950-01-01", "vdr_end": "2026-12-15"},
+        {"sid": "KIZG 5", "src": "asos", "code": "KIZG", "faa": "IZG", "uid": 12, "name": "EASTERN SLOPES RGNL ARPT", "state": "ME", "lat": 43.99, "lon": -70.95, "vdr_start": "1990-01-01", "vdr_end": "2026-12-15"},
+        {"sid": "KSHRT 5", "src": "asos", "code": "KSHRT", "faa": "SHRT", "uid": 13, "name": "NEW AWOS AIRPORT", "state": "ME", "lat": 44.1, "lon": -70.2, "vdr_start": "2010-01-01", "vdr_end": "2026-12-15"},
+        {"sid": "KOLD 5", "src": "asos", "code": "KOLD", "faa": "OLD", "uid": 14, "name": "CLOSED AIRPORT", "state": "ME", "lat": 44.2, "lon": -70.3, "vdr_start": "1980-01-01", "vdr_end": "2020-05-01"},
+    ]
+    data = {
+        "AAAthr 9": ({"name": "Alpha Area", "state": "ME", "lat": 44.8, "lon": -68.8}, series(1950, seed=1)),
+        "KIZG 5": ({"name": "EASTERN SLOPES RGNL ARPT", "state": "ME", "lat": 43.99, "lon": -70.95}, series(1990, seed=4, special={"2026-12-15": (100, -40)})),
+        "KSHRT 5": ({"name": "NEW AWOS AIRPORT", "state": "ME", "lat": 44.1, "lon": -70.2}, series(2010, seed=5)),
+    }
+    fake = CatalogAcis(thr, asos, data)
+    out = B.build(fake, tmp_path / "out", tmp_path / "cache", states=["ME"], lookback=5, seeds=[], now=NOW)
+    assert {s["id"] for s in out["stations"]} == {"AAAthr", "KIZG"}
+    assert out["reporting_by_src"]["thr"][-1] == 1 and out["reporting_by_src"]["asos"][-1] == 1
+    asked_sids = {c[0] for c in fake.log}
+    assert "KSHRT 5" not in asked_sids and "KOLD 5" not in asked_sids and "KAAA 5" not in asked_sids
+    izg = next(s for s in out["stations"] if s["id"] == "KIZG")
+    assert izg["src"] == "asos" and izg["code"] == "KIZG" and izg["n"] == "Eastern Slopes Regional Airport"
+
+    # Lowering --asos-min-years pulls in KSHRT
+    out_short = B.build(fake, tmp_path / "out2", tmp_path / "cache", states=["ME"], lookback=5, seeds=[], asos_min_years=15, now=NOW)
+    assert {s["id"] for s in out_short["stations"]} == {"AAAthr", "KIZG", "KSHRT"}
+
+
+def test_sanitize_rows_and_name_formatting():
+    rows = [("2026-12-14", 190.0, 20.0), ("2026-12-15", 30.0, 40.0), ("2026-12-16", 45.0, 25.0)]
+    assert R.sanitize_rows(rows) == [("2026-12-14", None, 20.0), ("2026-12-15", None, None), ("2026-12-16", 45.0, 25.0)]
+    assert B.format_station_name("PORTLAND INTL JETPORT", "asos") == "Portland Intl Jetport"
+    assert B.format_station_name("Boston Area", "thr") == "Boston"
+
+
+def test_legacy_thr_cache_fallback(tmp_path):
+    rows = series(1950, "2024-12-31", seed=1)
+    legacy = tmp_path / "cache" / "AAAthr.json"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(json.dumps({**R.table_to_json(R.build_table(rows, 2024), 2024), "por": 1950, "meta": {"name": "Alpha Area", "state": "ME", "lat": 44.8, "lon": -68.8}}))
+    fake = make_fake()
+    B.build(fake, tmp_path / "out", tmp_path / "cache", states=["ME"], lookback=5, seeds=[], include_asos=False, now=NOW)
+    assert [c for c in fake.log if c[0] == "AAAthr 9"] == [("AAAthr 9", "2025-01-01", "2026-12-15")]
+
+
+def test_find_events_keeps_most_recent_tied_years():
+    rows = [(f"{y}-12-14", 50, 30) for y in (1950, 1965, 1980, 1995, 2010)] + [(f"{y}-12-14", 40, 35) for y in range(1951, 1985)]
+    table = R.build_table(rows, 2024)
+    ev = R.find_events(table, 2024, {"2026-12-14": (50, 32)}, ["2026-12-14"], 30)
+    assert ev[0]["y"] == [1980, 1995, 2010] and ev[0]["tie"] is True

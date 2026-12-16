@@ -187,3 +187,8 @@ dialog::backdrop { background: rgba(0, 0, 0, .4); }
 .ctip .ctt { font-weight: 700; margin-bottom: 2px; }
 .ctip .ctr { display: flex; align-items: center; gap: 6px; }
 .ctip .tk { display: inline-block; width: 12px; height: 3px; border-radius: 2px; }
+
+/* station source badges */
+.sbadge { display: inline-block; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 600; letter-spacing: .02em; line-height: 1.5; vertical-align: middle; border: 1px solid var(--border-strong); color: var(--muted); }
+.sbadge.thr { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+#tip .tt small.tsrc { display: block; margin-top: 1px; font-weight: 500; opacity: .8; }

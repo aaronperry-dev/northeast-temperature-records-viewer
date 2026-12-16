@@ -19,6 +19,20 @@ def _blank():
     return {"hx": None, "lx": None, "hn": None, "ln": None, "nx": 0, "nn": 0}
 
 
+def sanitize_rows(rows, lo=-65.0, hi=135.0):
+    """Drop physically implausible spikes and inverted maxt < mint pairs (common un-QC'd AWOS glitches)."""
+    out = []
+    for d, tx, tn in rows:
+        if tx is not None and not (lo <= tx <= hi):
+            tx = None
+        if tn is not None and not (lo <= tn <= hi):
+            tn = None
+        if tx is not None and tn is not None and tx < tn:
+            tx, tn = None, None
+        out.append((d, tx, tn))
+    return out
+
+
 def _upd(e, tx, tn, year):
     """Fold one year's values for one calendar day into its entry. A value equal to the record adds its year to the record's list (a tie in the past)."""
     if tx is not None:
@@ -86,7 +100,7 @@ def find_events(table, through_year, recent, dates, min_years=30):
             continue
         e = prior(table, recent, d[5:], int(d[:4]), through_year)
         for t, v, p, years, tied in check_day(e, row[0], row[1], min_years):
-            events.append({"d": d, "t": t, "v": _clean(v), "p": _clean(p), "y": sorted(years)[:3], "tie": tied})
+            events.append({"d": d, "t": t, "v": _clean(v), "p": _clean(p), "y": sorted(years)[-3:], "tie": tied})
     return events
 
 

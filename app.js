@@ -1,10 +1,11 @@
 /* Northeast Temperature Records Dashboard.
- * data/records.json (built by build.py) lists, for each long-record station, the daily temperature records broken or tied in the last weeks.  This page draws them on the same vector
+ * data/records.json (built by build.py) lists, for each ThreadEx and ASOS/AWOS station, the daily temperature records broken or tied in the last weeks.  This page draws them on the same vector
  * basemap as the other map pages (basemap.js), totals them by kind and by day, and lists them.
  *
  * Marker design: shape and color give the kind of record (triangle up red = record high, triangle down blue = record low, diamond orange = record warm low, square purple = record cold
  * high), so the kind never rests on color alone.  Size gives how far the old record was beaten (one degree-class per step); a hollow marker is a tie.  One marker per station: its
- * largest record in the period, with a number when there are more.  Place names step aside for the markers (BM.reserve).
+ * largest record in the period, with a number when there are more.  When both networks are displayed, official ThreadEx stations show a subtle center dot.
+ * Place names step aside for the markers (BM.reserve).
  */
 (function () {
   'use strict';
@@ -32,17 +33,22 @@
   const SIZES = [{ lab: 'Tied', r: 5.5 }, { lab: '1–2°', r: 6.5 }, { lab: '3–5°', r: 8.5 }, { lab: '6–9°', r: 10.5 }, { lab: '10°+', r: 13 }];
   const radius = (e) => (e.tie ? SIZES[0].r : e.m < 3 ? SIZES[1].r : e.m < 6 ? SIZES[2].r : e.m < 10 ? SIZES[3].r : SIZES[4].r);
 
-  const S = { theme: 'light', base: 'light', period: '7', day: null, type: 'hl', sort: 'm', states: true, counties: true, labels: true, shore: true, grat: false, scale: true, legend: true, lgMin: false, values: true, ties: true, sel: -1, panel: true };
+  const S = { theme: 'light', base: 'light', period: '7', day: null, type: 'hl', source: 'all', sort: 'm', states: true, counties: true, labels: true, shore: true, grat: false, scale: true, legend: true, lgMin: false, values: true, ties: true, sel: -1, panel: true };
   let D = null, map = null, items = [], scaleCtl = null, tipTimer = 0, townBoxes = [];
   const mcol = (t) => COLORS[S.base][t];
   const yearList = (y) => (y.length > 1 ? y.slice(0, -1).join(', ') + ' and ' + y[y.length - 1] : String(y[0]));
   const prevText = (e) => `${e.p}\u00b0 in ${yearList(e.y)}`;      // "48° in 2019", "48° in 1975 and 2015"
   const marginText = (e) => (e.tie ? 'Tied' : '+' + e.m + '\u00b0');
 
-  // ------------------------------------------------------------------------------------------------ dates
+  // ------------------------------------------------------------------------------------------------ dates and station networks
   const fmtDay = (d, wd) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', weekday: wd ? 'short' : undefined, timeZone: 'UTC' });
   const fmtLong = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
   const typeSet = () => SETS[S.type] || SETS.hl;
+  const stationSrc = (idx) => (D && D.stations[idx] && D.stations[idx].src) || 'thr';
+  const inSource = (idx) => S.source === 'all' || stationSrc(idx) === S.source;
+  const hasBothSources = () => !!(D && D.stations.some((s) => (s.src || 'thr') === 'thr') && D.stations.some((s) => s.src === 'asos'));
+  const srcLabel = (src) => (src === 'asos' ? 'ASOS/AWOS' : 'ThreadEx');
+  const sourceName = () => (S.source === 'thr' ? 'ThreadEx only' : S.source === 'asos' ? 'ASOS/AWOS only' : 'All stations');
 
   function periodDates() {
     if (!D) return [];
@@ -54,10 +60,10 @@
     if (!ds.length) return '';
     return ds.length === 1 ? fmtDay(ds[0], true) : `${fmtDay(ds[0])} – ${fmtDay(ds[ds.length - 1])}`;
   }
-  // records in the period (ties only if they are switched on), before the kind filter
+  // records in the period (filtered by station network, ties only if they are switched on), before the kind filter
   function periodEvents() {
     const set = new Set(periodDates());
-    return D.events.filter((e) => set.has(e.d) && (S.ties || !e.tie));
+    return D.events.filter((e) => set.has(e.d) && inSource(e.s) && (S.ties || !e.tie));
   }
   const shown = () => { const ts = typeSet(); return periodEvents().filter((e) => ts.includes(e.t)); };
 
@@ -105,11 +111,20 @@
     if (!S.day || !D.dates.includes(S.day)) S.day = D.through;
     sel.value = S.day;
   }
+  function fillSources() {
+    const sel = $('#selSource');
+    const nThr = D.stations.filter((s) => (s.src || 'thr') === 'thr').length;
+    const nAsos = D.stations.filter((s) => s.src === 'asos').length;
+    sel.options[0].textContent = `All Stations (${D.stations.length})`;
+    sel.options[1].textContent = `ThreadEx (${nThr})`;
+    sel.options[2].textContent = `ASOS / AWOS (${nAsos})`;
+  }
   function runInfo() {
     const ri = $('#runinfo');
     ri.textContent = '';
     ri.appendChild(document.createTextNode(`Data through ${fmtLong(D.through)}`));
-    const built = new Date(D.generated.replace('Z', ':00Z'));
+    const iso = /T\d\d:\d\dZ$/.test(D.generated) ? D.generated.replace(/Z$/, ':00Z') : D.generated;
+    const built = new Date(iso);
     if (!isNaN(built)) ri.appendChild(document.createTextNode(' · built ' + built.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })));
     const age = (Date.now() - new Date(D.through + 'T12:00:00Z')) / 864e5;
     if (age > 3.5) ri.appendChild(el('span', 'flag', 'not updated for ' + Math.floor(age) + ' days'));
@@ -143,7 +158,17 @@
       line(['Largest margin: ', el('b', null, `+${top.m}°F`), ` at ${st.n}, ${st.st} (${fmtDay(top.d)}, ${TYPES[top.t].label.toLowerCase()})`]);
     }
     const ds = periodDates(), last = ds[ds.length - 1], i = D.dates.indexOf(last);
-    line([`${D.reporting[i]} of ${D.stations.length} stations reported on ${fmtDay(last)}`]);
+    if (D.reporting_by_src && S.source !== 'all') {
+      const total = D.stations.filter((s) => (s.src || 'thr') === S.source).length;
+      const rep = (D.reporting_by_src[S.source] || [])[i] ?? 0;
+      line([`${rep} of ${total} ${srcLabel(S.source)} stations reported on ${fmtDay(last)}`]);
+    } else if (D.reporting_by_src && hasBothSources()) {
+      const repThr = (D.reporting_by_src.thr || [])[i] ?? 0;
+      const repAsos = (D.reporting_by_src.asos || [])[i] ?? 0;
+      line([`${D.reporting[i]} of ${D.stations.length} stations reported on ${fmtDay(last)} (${repThr} ThreadEx, ${repAsos} ASOS/AWOS)`]);
+    } else {
+      line([`${D.reporting[i]} of ${D.stations.length} stations reported on ${fmtDay(last)}`]);
+    }
   }
 
   // ------------------------------------------------------------------------------------------------ records per day (stacked bars)
@@ -158,7 +183,7 @@
     host.textContent = '';
     const ts = typeSet(), W = Math.max(260, host.clientWidth || 360), H = 150, m = { l: 26, r: 2, t: 8, b: 20 };
     const n = D.dates.length, bw = (W - m.l - m.r) / n, inP = new Set(periodDates());
-    const counts = D.dates.map((d) => ORDER.filter((t) => ts.includes(t)).map((t) => D.events.filter((e) => e.d === d && e.t === t && (S.ties || !e.tie)).length));
+    const counts = D.dates.map((d) => ORDER.filter((t) => ts.includes(t)).map((t) => D.events.filter((e) => e.d === d && e.t === t && inSource(e.s) && (S.ties || !e.tie)).length));
     const kinds = ORDER.filter((t) => ts.includes(t));
     const totals = counts.map((c) => c.reduce((a, b) => a + b, 0)), { top, ticks } = niceTicks(Math.max(1, ...totals));
     const y = (v) => m.t + (H - m.t - m.b) * (1 - v / top);
@@ -217,12 +242,25 @@
     if (!ev.length) { box.appendChild(el('div', 'tnone', 'No records were broken or tied in this period.')); return; }
     const nm = (e) => D.stations[e.s].n;
     ev.sort(S.sort === 'd' ? (a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : b.m - a.m) : S.sort === 'n' ? (a, b) => nm(a).localeCompare(nm(b)) || (a.d < b.d ? 1 : -1) : (a, b) => b.m - a.m || (a.d < b.d ? 1 : -1) || nm(a).localeCompare(nm(b)));
-    const LIM = 200;
+    const LIM = 400;
     for (const e of ev.slice(0, LIM)) {
       const st = D.stations[e.s], row = el('div', 'trow' + (e.s === S.sel ? ' sel' : ''));
       row.setAttribute('role', 'listitem'); row.tabIndex = 0; row.dataset.s = e.s;
       row.appendChild(icon(e.t, 16, null, e.tie));
-      const who = el('div', 'who'); who.appendChild(el('b', null, `${st.n}, ${st.st}`)); who.appendChild(el('small', null, `${fmtDay(e.d)} \u00b7 ${TYPES[e.t].label}`)); row.appendChild(who);
+      const who = el('div', 'who');
+      who.appendChild(el('b', null, `${st.n}, ${st.st}`));
+      const meta = el('small');
+      meta.appendChild(document.createTextNode(`${fmtDay(e.d)} \u00b7 ${TYPES[e.t].label}`));
+      const src = st.src || 'thr';
+      if (src === 'asos') {
+        meta.appendChild(document.createTextNode(' \u00b7 '));
+        meta.appendChild(el('span', 'sbadge asos', st.code || 'ASOS'));
+      } else if (hasBothSources()) {
+        meta.appendChild(document.createTextNode(' \u00b7 '));
+        meta.appendChild(el('span', 'sbadge thr', 'ThreadEx'));
+      }
+      who.appendChild(meta);
+      row.appendChild(who);
       row.appendChild(el('div', 'val', e.v + '\u00b0'));
       row.appendChild(el('div', 'prev', prevText(e)));
       row.appendChild(el('div', 'mar' + (e.tie ? ' tie' : ''), marginText(e)));
@@ -257,7 +295,8 @@
       const st = D.stations[s];
       items.push({ s, lat: st.lat, lon: st.lon, top: evs[0], evs, x: 0, y: 0, r: radius(evs[0]) });
     }
-    items.sort((a, b) => a.top.m - b.top.m);
+    items.sort((a, b) => a.top.m - b.top.m || (stationSrc(a.s) === 'thr' ? 1 : 0) - (stationSrc(b.s) === 'thr' ? 1 : 0));
+    if (S.sel >= 0 && !inSource(S.sel)) S.sel = -1;
     $('#empty').hidden = items.length > 0;
   }
   // Where the basemap put its names (place and state names, city dots), kept in map-layer coordinates so they follow the map while it is panned.
@@ -290,6 +329,12 @@
       ctx.lineWidth = e.tie ? 4.2 : 3.2; ctx.strokeStyle = outline; ctx.stroke(path);
       if (e.tie) { ctx.lineWidth = 2; ctx.strokeStyle = col; ctx.stroke(path); }
       else { ctx.fillStyle = col; ctx.fill(path); }
+      if (hasBothSources() && S.source === 'all' && stationSrc(it.s) === 'thr') {
+        const sh = TYPES[e.t].shape;
+        const cy = sh === 'up' ? it.y + r * 0.18 : sh === 'down' ? it.y - r * 0.18 : it.y;
+        ctx.beginPath(); ctx.arc(it.x, cy, 1.8, 0, 6.2832);
+        ctx.fillStyle = e.tie ? col : outline; ctx.fill();
+      }
       if (it.evs.length > 1) {
         const bx = it.x + r * 0.95, by = it.y - r * 0.95;
         ctx.beginPath(); ctx.arc(bx, by, 7, 0, 6.2832); ctx.fillStyle = dark ? '#e6eaee' : '#1c2840'; ctx.fill(); ctx.lineWidth = 1.4; ctx.strokeStyle = outline; ctx.stroke();
@@ -338,8 +383,13 @@
   function showTip(it) {
     const tip = $('#tip'), st = D.stations[it.s];
     tip.textContent = '';
+    const src = st.src || 'thr';
     const tt = el('div', 'tt', `${st.n}, ${st.st}`);
-    if (st.por) tt.appendChild(el('small', null, `  data since ${st.por}`));
+    const tags = [];
+    if (src === 'asos' && st.code) tags.push(st.code);
+    tags.push(srcLabel(src));
+    if (st.por) tags.push(`since ${st.por}`);
+    tt.appendChild(el('small', 'tsrc', tags.join(' \u00b7 ')));
     tip.appendChild(tt);
     const evs = it.evs.slice().sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : b.m - a.m));
     for (const e of evs.slice(0, 6)) {
@@ -386,6 +436,7 @@
     });
     lg.appendChild(sz);
     if (S.values) lg.appendChild(el('div', 'sztitle', 'Numbers: the temperature that set the record'));
+    if (hasBothSources() && S.source === 'all') lg.appendChild(el('div', 'sztitle', 'Center dot: official ThreadEx long-record site'));
   }
 
   // ------------------------------------------------------------------------------------------------ PNG export: title band, the map as it is on screen, legend, credit band
@@ -399,7 +450,7 @@
     c.fillStyle = '#ffffff'; c.textBaseline = 'alphabetic'; c.textAlign = 'left';
     c.font = `700 19px ${FONT}`; c.fillText('Northeast Temperature Records', 14, 25);
     c.font = `500 13px ${FONT}`; c.fillStyle = 'rgba(255,255,255,0.85)';
-    c.fillText(`${periodLabel()}  ·  ${typeSet().map((t) => TYPES[t].label + 's').join(', ')}  ·  data through ${fmtLong(D.through)}`, 14, 45);
+    c.fillText(`${periodLabel()}  ·  ${sourceName()}  ·  ${typeSet().map((t) => TYPES[t].label + 's').join(', ')}  ·  data through ${fmtLong(D.through)}`, 14, 45);
     c.save(); c.beginPath(); c.rect(0, HEAD, W, H); c.clip();
     c.fillStyle = dark ? '#0d1721' : '#cfe0ec'; c.fillRect(0, HEAD, W, H);
     for (const cvs of [paneCanvas('base'), paneCanvas('bnd'), $('#mk')]) {
@@ -413,7 +464,7 @@
     c.textBaseline = 'middle'; c.textAlign = 'left';
     c.fillStyle = '#ffffff'; c.font = `600 12.5px ${FONT}`; c.fillText(CREDIT, 12, HEAD + H + 15);
     c.fillStyle = 'rgba(255,255,255,0.75)'; c.font = `500 11px ${FONT}`;
-    c.fillText('Records: NOAA ThreadEx via ACIS (preliminary data). Basemap: Natural Earth, US Census Bureau, GeoNames.', 12, HEAD + H + 33);
+    c.fillText('Records: NOAA ThreadEx & ASOS/AWOS via ACIS (preliminary data). Basemap: Natural Earth, US Census Bureau, GeoNames.', 12, HEAD + H + 33);
     cv.toBlob((b) => {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(b); a.download = `ne-temperature-records-${D.through}.png`;
@@ -422,7 +473,8 @@
     }, 'image/png');
   }
   function drawLegendOn(c, x, yb, dark) {
-    const ts = ORDER.filter((t) => typeSet().includes(t)), pad = 10, rowH = 20, w = 272, h = pad * 2 + 20 + ts.length * rowH + 20 + 46 + (S.values ? 18 : 0);
+    const bothSrc = hasBothSources() && S.source === 'all';
+    const ts = ORDER.filter((t) => typeSet().includes(t)), pad = 10, rowH = 20, w = 272, h = pad * 2 + 20 + ts.length * rowH + 20 + 46 + (S.values ? 18 : 0) + (bothSrc ? 18 : 0);
     const y = yb - h;
     c.fillStyle = dark ? 'rgba(26,33,43,0.95)' : 'rgba(255,255,255,0.95)'; c.strokeStyle = dark ? '#2f3947' : '#d3d9e2'; c.lineWidth = 1;
     c.beginPath(); c.roundRect(x, y, w, h, 10); c.fill(); c.stroke();
@@ -441,7 +493,9 @@
       c.fillStyle = muted; c.font = `500 10.5px ${FONT}`; c.textAlign = 'center'; c.fillText(z.lab, xx, base + 6); xx += 42;
     });
     c.textAlign = 'left';
-    if (S.values) { c.fillStyle = muted; c.font = `500 11px ${FONT}`; c.fillText('Numbers: the temperature that set the record', x + pad, base + 26); }
+    let ly = base + 26;
+    if (S.values) { c.fillStyle = muted; c.font = `500 11px ${FONT}`; c.fillText('Numbers: the temperature that set the record', x + pad, ly); ly += 18; }
+    if (bothSrc) { c.fillStyle = muted; c.font = `500 11px ${FONT}`; c.fillText('Center dot: official ThreadEx long-record site', x + pad, ly); }
   }
 
   // ------------------------------------------------------------------------------------------------ rendering and controls
@@ -455,7 +509,7 @@
     saveHash();
   }
   function syncControls() {
-    $('#selPeriod').value = S.period; $('#selType').value = S.type; $('#selSort').value = S.sort;
+    $('#selPeriod').value = S.period; $('#selType').value = S.type; $('#selSource').value = S.source; $('#selSort').value = S.sort;
     $('#ctlDay').hidden = S.period !== 'day';
     if (D && S.day) $('#selDay').value = S.day;
   }
@@ -480,7 +534,7 @@
     else if (!on && scaleCtl) { map.removeControl(scaleCtl); scaleCtl = null; }
   }
 
-  // the address after # keeps the view: #period=7&type=hl&day=2026-12-14&theme=dark&lat=42.5&lon=-73&zoom=6
+  // the address after # keeps the view: #period=7&type=hl&src=asos&day=2026-12-14&theme=dark&lat=42.5&lon=-73&zoom=6
   let hashTimer = 0;
   function saveHash() {
     clearTimeout(hashTimer);
@@ -488,6 +542,7 @@
       if (!map) return;
       const c = map.getCenter(), p = new URLSearchParams();
       p.set('period', S.period); p.set('type', S.type);
+      if (S.source !== 'all') p.set('src', S.source);
       if (S.period === 'day' && S.day) p.set('day', S.day);
       if (S.sort !== 'm') p.set('sort', S.sort);
       if (S.theme === 'dark') p.set('theme', 'dark');
@@ -500,6 +555,7 @@
     const p = new URLSearchParams(location.hash.slice(1)), o = {};
     if (['1', '3', '7', '14', '30', '45', 'day'].includes(p.get('period'))) S.period = p.get('period');
     if (SETS[p.get('type')]) S.type = p.get('type');
+    if (['all', 'thr', 'asos'].includes(p.get('src'))) S.source = p.get('src');
     if (/^\d{4}-\d{2}-\d{2}$/.test(p.get('day') || '')) S.day = p.get('day');
     if (['m', 'd', 'n'].includes(p.get('sort'))) S.sort = p.get('sort');
     if (p.get('theme') === 'dark' || p.get('theme') === 'light') o.theme = p.get('theme');
@@ -513,7 +569,7 @@
   function closePops() { document.querySelectorAll('.pop').forEach((p) => { p.hidden = true; }); $('#btnLayers').setAttribute('aria-expanded', 'false'); }
   function initMap(h) {
     map = L.map('map', { zoomControl: true, zoomSnap: 0.5, zoomDelta: 0.5, wheelPxPerZoomLevel: 90, zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false,
-      minZoom: 5, maxZoom: 10, preferCanvas: true, attributionControl: true, worldCopyJump: false });
+      minZoom: 5, maxZoom: 11, preferCanvas: true, attributionControl: true, worldCopyJump: false });
     for (const [n, z] of [['base', 200], ['bnd', 300]]) { const p = map.createPane(n); p.style.zIndex = z; p.style.pointerEvents = 'none'; }
     map.attributionControl.setPrefix(false);
     map.attributionControl.addAttribution(VECTOR_ATTR);
@@ -544,6 +600,7 @@
     $('#selPeriod').addEventListener('change', (e) => { S.period = e.target.value; syncControls(); render(); });
     $('#selDay').addEventListener('change', (e) => { S.day = e.target.value; render(); });
     $('#selType').addEventListener('change', (e) => { S.type = e.target.value; render(); });
+    $('#selSource').addEventListener('change', (e) => { S.source = e.target.value; render(); });
     $('#selSort').addEventListener('change', (e) => { S.sort = e.target.value; renderTable(); saveHash(); });
     $('#btnTheme').addEventListener('click', () => setTheme(S.theme === 'dark' ? 'light' : 'dark'));
     $('#btnLayers').addEventListener('click', () => { const p = $('#popLayers'), open = p.hidden; closePops(); p.hidden = !open; $('#btnLayers').setAttribute('aria-expanded', String(open)); });
@@ -590,7 +647,7 @@
     BM.load('basemap.json?v=' + window.BUILD);
     await loadData();
     if (D) {
-      fillDays(); syncControls(); runInfo(); render();
+      fillDays(); fillSources(); syncControls(); runInfo(); render();
     }
     window.__app = { S, get D() { return D; }, map, render, get items() { return items; }, exportPng };
     window.__ready = true;

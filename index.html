@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Northeast Temperature Records Dashboard</title>
-<meta name="description" content="Daily temperature records broken or tied at long-record stations across the Northeast US over the last weeks: record highs, record lows, record warm lows and record cold highs, from NOAA ThreadEx data served by ACIS.">
+<meta name="description" content="Daily temperature records broken or tied at ThreadEx and ASOS/AWOS stations across the Northeast US over the last weeks: record highs, record lows, record warm lows and record cold highs, from NOAA data served by ACIS.">
 <meta name="theme-color" content="#1f2a3d">
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="leaflet.css?v=__V:leaflet.css__">
@@ -45,6 +45,13 @@
         <option value="hn">Record Warm Lows</option>
         <option value="lx">Record Cold Highs</option>
         <option value="all">All Four Kinds</option>
+      </select></label>
+
+    <label class="ctl"><span class="lab">Stations</span>
+      <select id="selSource" aria-label="Station network shown">
+        <option value="all" selected>All Stations</option>
+        <option value="thr">ThreadEx</option>
+        <option value="asos">ASOS / AWOS</option>
       </select></label>
 
     <span class="spacer"></span>
@@ -123,6 +130,7 @@
       <ul>
         <li><b>Period</b> sets how many days back the map, the totals and the list cover; <b>Single Day</b> picks one. Click a bar in <b>Records Per Day</b> to jump to that day.</li>
         <li><b>Records</b> chooses which kinds to show. Click a total at the top of the panel to show only that kind; click it again to go back.</li>
+        <li><b>Stations</b> switches between all sites, official long-record <b>ThreadEx</b> stations, and additional airport <b>ASOS / AWOS</b> stations. When both are shown together, official ThreadEx sites carry a center dot.</li>
         <li>Each marker is one station. Its shape and color give the kind of record, its size how far the old record was beaten, and a hollow marker means the record was only tied. When a station has more than one record in the period, the largest is drawn and a number shows how many.</li>
         <li>The number beside a marker is the temperature that set the record. In the list, <b>New</b> is that temperature, <b>Previously set</b> is the old record and the year or years it was set, and <b>Margin</b> is how many degrees the new value beat it (<b>Tied</b> if it only equaled it).</li>
         <li><b>Hover</b> over a marker to list every record there; on a phone, tap it. Click a marker or a row in the list to find the other.</li>
@@ -132,12 +140,12 @@
       <ul>
         <li><b>Record High</b>: the day's highest temperature is higher than on the same calendar day in every earlier year of the station's record. <b>Record Low</b>: the day's lowest temperature is lower than on that day in every earlier year.</li>
         <li><b>Record Warm Low</b> (a record high minimum): the overnight low was warmer than ever before on that day. <b>Record Cold High</b> (a record low maximum): the afternoon high was colder than ever before on that day.</li>
-        <li>A day is compared only with earlier years, and a station needs at least 30 earlier years of data for that day. February 29 is compared with other February 29ths.</li>
+        <li>A day is compared only with earlier years, and a station needs at least 30 earlier years of data for that day (unless overridden for ASOS/AWOS during the build). February 29 is compared with other February 29ths.</li>
         <li>Days are Eastern standard time days, as ACIS keeps them. A day still in progress is never used.</li>
       </ul>
       <h4>Sources and caution</h4>
-      <p class="note">Data: NOAA ThreadEx daily extremes (combined, long-record stations) through the Applied Climate Information System (ACIS), Northeast Regional Climate Center and the other Regional Climate Centers. This is the same series xmACIS2 reads. The page is rebuilt several times a day.</p>
-      <p class="note">The newest days are preliminary and can change as observations are quality controlled. This page finds records by comparing daily values with the station's history; it is not the National Weather Service's official record list, and a record the NWS confirms or removes later may differ.</p>
+      <p class="note">Data: NOAA ThreadEx daily extremes (combined, long-record stations) and deduplicated airport ASOS/AWOS observations through the Applied Climate Information System (ACIS), Northeast Regional Climate Center and the other Regional Climate Centers. The page is rebuilt several times a day.</p>
+      <p class="note">The newest days are preliminary and can change as observations are quality controlled. ASOS/AWOS airport stations often have shorter histories than ThreadEx sites and may contain preliminary un-QC'd readings (implausible outliers and inverted highs/lows are filtered automatically). This page finds records by comparing daily values with the station's history; it is not the National Weather Service's official record list, and a record the NWS confirms or removes later may differ.</p>
       <p class="note">Basemap: Natural Earth, US Census Bureau and GeoNames, drawn by this page. Data compiled and map created by Aaron Perry (aaronperry-dev.github.io).</p>
     </div>
   </dialog>
